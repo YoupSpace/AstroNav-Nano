@@ -47,9 +47,10 @@ This repository holds the **firmware**. The hardware design files (schematic, PC
 
 | Part | Where | License |
 |---|---|---|
-| Firmware | This repository | CC BY-NC 4.0 |
-| Hardware design files and 3D printable files | [OSHWLab](https://oshwlab.com/youphoutkamp/project_cafdwlpm) | CC BY-NC 4.0 |
-| User documentation | [wiki.youpspace.com](https://wiki.youpspace.com/) | |
+| Firmware | This repository | GPL-3.0 |
+| Hardware design files | [OSHWLab](https://oshwlab.com/youphoutkamp/project_cafdwlpm) | CERN-OHL |
+| 3D printable files | [OSHWLab](https://oshwlab.com/youphoutkamp/project_cafdwlpm) | CC BY-SA 4.0 |
+| User documentation | [wiki.youpspace.com](https://wiki.youpspace.com/) | CC BY-NC 4.0 |
 | AstroNav Mission Control (desktop app for Windows and Linux) | [Releases](https://github.com/YoupSpace/astronav-mc-releases) | Closed source, free to use |
 
 **AstroNav Mission Control** takes you through the whole loop: plan a flight (estimated apogee
@@ -163,11 +164,12 @@ reproducible builds.
 
 ## License
 
-The firmware, documentation, hardware design files and 3D printable files are licensed under
-[CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). You may study, modify and
-share them and build boards for your own use, with credit to YoupSpace. Selling boards, kits
-or derivatives needs written permission. Because of that non-commercial clause, this project is
-source-available, not "open source" by the OSHWA or OSI definition. See [LICENSE](LICENSE).
+The firmware is licensed under the [GNU General Public License v3.0](LICENSE). The hardware
+design files are under the CERN Open Hardware Licence and the 3D printable files under
+[CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/), both on
+[OSHWLab](https://oshwlab.com/youphoutkamp/project_cafdwlpm). The user documentation stays under
+[CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). AstroNav Mission Control is closed
+source and free to use. See [LICENSING.md](LICENSING.md) for the full overview.
 
 ## Disclaimer
 
