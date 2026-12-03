@@ -7,8 +7,8 @@ AstroNav Nano is made of several parts, each under its own license:
 | Part | Where | License |
 |---|---|---|
 | Firmware | This repository | [GPL-3.0](LICENSE) |
-| Hardware design files (schematic, PCB, BOM) | [OSHWLab](https://oshwlab.com/youphoutkamp/project_cafdwlpm) | CERN Open Hardware Licence, as listed on the OSHWLab project page |
-| 3D printable files (holder and case) | [OSHWLab](https://oshwlab.com/youphoutkamp/project_cafdwlpm) | [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/) |
+| Hardware design files (schematic, PCB, BOM) | [OSHWLab](https://oshwlab.com/youphoutkamp/project_cafdwlpm) | [CERN-OHL-S-2.0](https://ohwr.org/cern_ohl_s_v2.txt) |
+| 3D printable files (holder, case and STEP model) | [OSHWLab](https://oshwlab.com/youphoutkamp/project_cafdwlpm) | [CERN-OHL-S-2.0](https://ohwr.org/cern_ohl_s_v2.txt) |
 | User documentation | [wiki.youpspace.com](https://wiki.youpspace.com/) | [CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/) |
 | AstroNav Mission Control (desktop app) | [Releases](https://github.com/YoupSpace/astronav-mc-releases) | Closed source, free to use |
 
