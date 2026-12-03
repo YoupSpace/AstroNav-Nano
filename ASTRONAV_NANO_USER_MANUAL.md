@@ -92,11 +92,11 @@ The board enters USB mass-storage mode only when it classifies its input as USB 
 | `SPEED_MARGIN_MPS` | Speed tolerance around the estimate. | `8.0` |
 | `LAUNCH_THRESHOLD_G` | Acceleration threshold used to confirm launch. | `1.35` |
 | `FIRE_PYRO_APOGEE` | Allows (`TRUE`) or blocks (`FALSE`) the automatic apogee pyro pulse. | `TRUE` |
-| `MIN_PYRO_FIRE_HEIGHT_M` | **Dangerous setting.** The pyro never fires unless the rocket climbed at least this many metres above the launch point. `0` disables this protection. | `5.0` |
+| `MIN_PYRO_FIRE_HEIGHT_M` | The pyro never fires unless the rocket climbed at least this many metres above the launch point. You can raise it, but not below `5.0`: a lower value is rejected and the default is kept. | `5.0` (minimum) |
 
 The estimate and margin settings are a **baseline**, not a limit: accurate values let the flight controller react faster and more precisely, but apogee and landing are still detected when the real flight is much lower or much higher than estimated.
 
-`MIN_PYRO_FIRE_HEIGHT_M` protects people handling an armed board: if a bump while carrying the rocket is mistaken for a launch, the pyro still cannot fire close to the ground. Only lower it if you fully understand the consequence. Independently of this setting, the pyro never fires when the barometer is unreliable, because parachute timing depends on it, or when the barometer climbed less than 1 m above the launch point (`PYRO_BLOCKED_REASON=baro_no_climb`). The second case means the barometer did not see the flight, usually because the vent holes are blocked or the electronics bay is sealed.
+`MIN_PYRO_FIRE_HEIGHT_M` protects people handling an armed board: if a bump while carrying the rocket is mistaken for a launch, the pyro still cannot fire close to the ground. Since firmware v1.2.6 the firmware enforces 5 m as a hard minimum, so no settings file, app or serial command can switch this protection off. Independently of this setting, the pyro never fires when the barometer is unreliable, because parachute timing depends on it, or when the barometer climbed less than 1 m above the launch point (`PYRO_BLOCKED_REASON=baro_no_climb`). The second case means the barometer did not see the flight, usually because the vent holes are blocked or the electronics bay is sealed.
 
 Recommended beginner procedure:
 

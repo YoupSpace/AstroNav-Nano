@@ -39,10 +39,10 @@ void writeHowtoText(File &file) {
   file.println("  Lower values trigger earlier, higher values require a harder launch.");
   file.println("- FIRE_PYRO_APOGEE: enable pyro firing at apogee when TRUE.");
   file.println("  Set FALSE to keep logging the apogee event without firing the pyro at apogee.");
-  file.println("- MIN_PYRO_FIRE_HEIGHT_M: DANGEROUS SETTING. The pyro never fires unless the rocket");
-  file.println("  climbed at least this many meters above the launch point (default 5).");
+  file.println("- MIN_PYRO_FIRE_HEIGHT_M: the pyro never fires unless the rocket climbed at least");
+  file.println("  this many meters above the launch point. Default and minimum: 5.");
+  file.println("  You can raise it, but not lower it: a value below 5 is rejected and 5 is kept.");
   file.println("  The pyro also never fires when the barometer is unreliable.");
-  file.println("  Lowering this, or setting 0, removes protection for people handling the rocket.");
   file.println();
   file.println("How to edit Settings.ini:");
   file.println("1. Open Settings.ini in a text editor.");

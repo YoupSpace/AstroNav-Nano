@@ -1,3 +1,11 @@
+# AstroNav Nano Firmware v1.2.6
+
+Safety change. Updating does not erase your logs or settings.
+
+## Safety
+
+- **The minimum pyro height can no longer go below 5 m.** `MIN_PYRO_FIRE_HEIGHT_M` used to accept anything from 0 m, so the protection for people handling an armed rocket could be switched off. The firmware now enforces 5 m as a hard minimum. You can still raise it. A value below 5 in `Settings.ini` is rejected, the default of 5 m is kept and the file is rewritten, just like any other out-of-range setting.
+
 # AstroNav Nano Firmware v1.2.5
 
 Flight logs now record yaw. Updating does not erase your logs or settings. AstroNav MC 0.4.3 shows it as the Yaw rocket in Overlay studio.

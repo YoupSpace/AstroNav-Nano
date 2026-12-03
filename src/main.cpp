@@ -101,6 +101,9 @@ static constexpr uint32_t PYRO_RETRY_WINDOW_MS = 1000;
 // see the flight (blocked vent holes, sealed bay, sensor fault): the pyro never fires then,
 // whatever the minimum fire height is set to, and the log says why (baro_no_climb).
 static constexpr float PYRO_BARO_MIN_CLIMB_M = 1.0f;
+// Hard floor for MIN_PYRO_FIRE_HEIGHT_M: no setting can let the pyro fire closer to the
+// ground than this. A lower value in Settings.ini is rejected and the default is kept.
+static constexpr float MIN_PYRO_FIRE_HEIGHT_FLOOR_M = 5.0f;
 static constexpr float LANDING_ALTITUDE_TOLERANCE_M = 2.0f;
 static constexpr float LANDING_VELOCITY_TOLERANCE_MPS = 0.25f;
 static constexpr uint8_t LANDING_CONFIRM_SAMPLES = 20;
@@ -608,7 +611,7 @@ void applyFlightSettings() {
                                  APOGEE_BACKUP_DROP_MIN_M, APOGEE_BACKUP_DROP_MAX_M);
   flightExpectedApogeeLowM = flightSettings.estimatedHeightM - heightMargin;
   flightExpectedApogeeHighM = flightSettings.estimatedHeightM + heightMargin;
-  flightMinPyroFireHeightM = clampFloat(flightSettings.minPyroFireHeightM, 0.0f, 10000.0f);
+  flightMinPyroFireHeightM = clampFloat(flightSettings.minPyroFireHeightM, MIN_PYRO_FIRE_HEIGHT_FLOOR_M, 10000.0f);
 
   // Twice the expected top speed: anything faster between two samples is a sensor glitch.
   flightMaxPlausibleSpeedMps = clampFloat((flightSettings.estimatedSpeedMps + speedMargin) * 2.0f, 50.0f, 12000.0f);
@@ -621,7 +624,7 @@ void makeDefaultFlightSettings() {
   flightSettings.speedMarginMps = 8.0f;
   flightSettings.launchThresholdG = 1.35f;
   flightSettings.firePyroAtApogee = true;
-  flightSettings.minPyroFireHeightM = 5.0f;
+  flightSettings.minPyroFireHeightM = MIN_PYRO_FIRE_HEIGHT_FLOOR_M;
   applyFlightSettings();
 }
 
@@ -806,7 +809,7 @@ bool loadFlightSettings() {
     {"HEIGHT_MARGIN_M", &flightSettings.heightMarginM, 0.0f, 100000.0f, false},
     {"SPEED_MARGIN_MPS", &flightSettings.speedMarginMps, 0.0f, 3000.0f, false},
     {"LAUNCH_THRESHOLD_G", &flightSettings.launchThresholdG, 1.15f, 4.0f, false},
-    {"MIN_PYRO_FIRE_HEIGHT_M", &flightSettings.minPyroFireHeightM, 0.0f, 10000.0f, false},
+    {"MIN_PYRO_FIRE_HEIGHT_M", &flightSettings.minPyroFireHeightM, MIN_PYRO_FIRE_HEIGHT_FLOOR_M, 10000.0f, false},
   };
   bool firePyroAtApogeeLoaded = false;
   char currentSection[32] = {0};
