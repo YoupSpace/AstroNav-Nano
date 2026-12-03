@@ -6,6 +6,13 @@ Safety change. Updating does not erase your logs or settings.
 
 - **The minimum pyro height can no longer go below 5 m.** `MIN_PYRO_FIRE_HEIGHT_M` used to accept anything from 0 m, so the protection for people handling an armed rocket could be switched off. The firmware now enforces 5 m as a hard minimum. You can still raise it. A value below 5 in `Settings.ini` is rejected, the default of 5 m is kept and the file is rewritten, just like any other out-of-range setting.
 
+## Licensing
+
+- **The firmware is now open source under [GPL-3.0](LICENSE).** Before, everything was under CC BY-NC 4.0. You can now modify and share the firmware, including commercially, as long as changes stay under GPL-3.0.
+- **Hardware design files and 3D printable files** (schematic, PCB, BOM, holder, case and STEP model) are under [CERN-OHL-S-2.0](https://ohwr.org/cern_ohl_s_v2.txt).
+- **User documentation** stays under CC BY-NC 4.0.
+- The names "YoupSpace" and "AstroNav" and their logos are not covered by these licenses. Earlier firmware versions stay under the license they were released with. See [LICENSING.md](LICENSING.md) for details.
+
 # AstroNav Nano Firmware v1.2.5
 
 Flight logs now record yaw. Updating does not erase your logs or settings. AstroNav MC 0.4.3 shows it as the Yaw rocket in Overlay studio.
