@@ -9,6 +9,7 @@
 #include <string.h>
 
 #include "hardware_control.h"
+#include "attitude.h"
 #include "otp_memory.h"
 #include "usb_info_files.h"
 #include "build_info.h"
@@ -321,6 +322,41 @@ float gravityAxisZ = 1.0f;
 float gyroBiasX = 0.0f;
 float gyroBiasY = 0.0f;
 float gyroBiasZ = 0.0f;
+
+// Fast IMU tick: reads the IMU at 200 Hz for the gyro attitude only (see
+// docs/STAGING_AND_ATTITUDE_DESIGN.md). It never feeds the flight logic, the 20 Hz log or the
+// sensor health counters, and it reads once without retry so it cannot stall the loop.
+static constexpr uint32_t FAST_IMU_PERIOD_US = 5000;
+static constexpr uint32_t FAST_IMU_LATE_US = 10000;       // a tick this late counts as a gap
+static constexpr uint32_t ATTITUDE_MAX_STEP_US = 20000;   // longer: attitude no longer trusted
+static constexpr float ATTITUDE_REST_ACCEL_TOL_G = 0.05f;
+static constexpr float ATTITUDE_REST_GYRO_DPS = 10.0f;
+static constexpr float ATTITUDE_GYRO_LIMIT_DPS = 3900.0f; // range is +-4000 deg/s
+static constexpr float ATTITUDE_LEVEL_FILTER_ALPHA = 0.05f;
+Attitude attitude;
+bool attitudeValid = false;
+const char *attitudeInvalidReason = "not_levelled";
+uint32_t attitudeLastUs = 0;
+float levelAx = 0.0f;
+float levelAy = 0.0f;
+float levelAz = 1.0f;
+bool levelFilterPrimed = false;
+bool fastImuRunning = false;
+uint32_t fastImuLastUs = 0;
+uint32_t fastImuNextUs = 0;
+uint32_t loopStartUs = 0;
+// Since boot, printed in [TIMING] once per second (tick count and maxima per 1 s window).
+uint32_t fastImuTicksWindow = 0;
+uint32_t fastImuTickMaxUsWindow = 0;
+uint32_t loopMaxUsWindow = 0;
+uint32_t fastImuGapsTotal = 0;
+uint32_t fastImuReadFailsTotal = 0;
+// Per flight, reset at launch and written to the log footer.
+uint32_t flightFastImuTicks = 0;
+uint32_t flightFastImuGaps = 0;
+uint32_t flightFastImuReadFails = 0;
+uint32_t flightFastImuTickMaxUs = 0;
+uint32_t flightLoopMaxUs = 0;
 
 uint8_t launchConfirmCount = 0;
 uint8_t boostDecayConfirmCount = 0;
@@ -1402,6 +1438,11 @@ void startMissionLog() {
   pyroBlockedReason = "none";
   pyroRetryUntilMs = 0;
   sampleGaps = 0;
+  flightFastImuTicks = 0;
+  flightFastImuGaps = 0;
+  flightFastImuReadFails = 0;
+  flightFastImuTickMaxUs = 0;
+  flightLoopMaxUs = 0;
   resetMissionLogWriter();
 }
 
@@ -1946,6 +1987,12 @@ void writeLogSummaryLines(File &logFile, const char *prefix, const MissionLogSum
   }
   logFile.printf("# %sPYRO_BLOCKED_REASON=%s\n", prefix, pyroReason);
   logFile.printf("# %sSAMPLE_GAPS=%lu\n", prefix, static_cast<unsigned long>(sampleGaps));
+  logFile.printf("# %sFAST_IMU_TICKS=%lu\n", prefix, static_cast<unsigned long>(flightFastImuTicks));
+  logFile.printf("# %sFAST_IMU_GAPS=%lu\n", prefix, static_cast<unsigned long>(flightFastImuGaps));
+  logFile.printf("# %sFAST_IMU_READ_FAILS=%lu\n", prefix, static_cast<unsigned long>(flightFastImuReadFails));
+  logFile.printf("# %sFAST_IMU_TICK_MAX_US=%lu\n", prefix, static_cast<unsigned long>(flightFastImuTickMaxUs));
+  logFile.printf("# %sLOOP_MAX_US=%lu\n", prefix, static_cast<unsigned long>(flightLoopMaxUs));
+  logFile.printf("# %sATTITUDE=%s\n", prefix, attitudeValid ? "valid" : attitudeInvalidReason);
   logFile.printf("# %sLANDING_TRIGGER=%s\n", prefix, landingTrigger);
   logFile.printf("# %sBARO_REJECTED_SAMPLES=%lu\n", prefix, static_cast<unsigned long>(baroRejectedSamples));
   logFile.printf("# %sPYRO_AT_APOGEE_ENABLED=%s\n", prefix, pyroFireAtApogeeAllowed ? "TRUE" : "FALSE");
@@ -2223,6 +2270,140 @@ void printRuntimeSummary() {
                 runtimeModeText(),
                 stateText(flightState),
                 boolText(systemHealthy()));
+}
+
+// Timing of the 200 Hz attitude tick, once per second while it runs. imu_hz should read
+// ~200 and gaps/read_fails/sample_gaps should stay 0; the maxima are per 1 s window.
+void printTimingSummary() {
+  if (fastImuRunning) {
+    Serial.printf("[TIMING] imu_hz=%lu gaps=%lu read_fails=%lu tick_max_us=%lu loop_max_us=%lu "
+                  "sample_gaps=%lu attitude=%s tilt_deg=%.1f\n",
+                  static_cast<unsigned long>(fastImuTicksWindow),
+                  static_cast<unsigned long>(fastImuGapsTotal),
+                  static_cast<unsigned long>(fastImuReadFailsTotal),
+                  static_cast<unsigned long>(fastImuTickMaxUsWindow),
+                  static_cast<unsigned long>(loopMaxUsWindow),
+                  static_cast<unsigned long>(sampleGaps),
+                  attitudeValid ? "valid" : attitudeInvalidReason,
+                  attitude.levelled ? attitudeTiltDeg(attitude) : 0.0f);
+  }
+  fastImuTicksWindow = 0;
+  fastImuTickMaxUsWindow = 0;
+  loopMaxUsWindow = 0;
+}
+
+bool fastImuStateActive() {
+  return flightState == FlightState::Idle || flightState == FlightState::Boost ||
+         flightState == FlightState::Coast || flightState == FlightState::Descent;
+}
+
+void invalidateAttitude(const char *reason) {
+  if (attitudeValid) {
+    attitudeInvalidReason = reason;
+  }
+  attitudeValid = false;
+}
+
+// Runs every pass of loop(); does its work every FAST_IMU_PERIOD_US. Reads the IMU once and
+// updates the attitude. Changes nothing the flight logic, the log or the pyro use.
+void runFastImuTick() {
+  uint32_t nowUs = micros();
+  if (!imuInitialized || !fastImuStateActive()) {
+    fastImuRunning = false;
+    levelFilterPrimed = false;
+    return;
+  }
+  if (fastImuRunning && static_cast<int32_t>(nowUs - fastImuNextUs) < 0) {
+    return;
+  }
+
+  bool hadPrevious = fastImuRunning;
+  uint32_t sinceLastUs = hadPrevious ? (nowUs - fastImuLastUs) : 0;
+  fastImuRunning = true;
+  fastImuLastUs = nowUs;
+  // On schedule: keep the fixed grid. Far behind (or first tick): restart the grid from now
+  // instead of running a burst of catch-up ticks.
+  if (hadPrevious && sinceLastUs < 2 * FAST_IMU_PERIOD_US) {
+    fastImuNextUs += FAST_IMU_PERIOD_US;
+  } else {
+    fastImuNextUs = nowUs + FAST_IMU_PERIOD_US;
+  }
+  if (hadPrevious && sinceLastUs > FAST_IMU_LATE_US) {
+    fastImuGapsTotal++;
+    if (missionStarted) {
+      flightFastImuGaps++;
+    }
+  }
+
+  float ax = 0.0f;
+  float ay = 0.0f;
+  float az = 0.0f;
+  float gx = 0.0f;
+  float gy = 0.0f;
+  float gz = 0.0f;
+  if (readImuFrameOnce(ax, ay, az, gx, gy, gz)) {
+    gx -= gyroBiasX;
+    gy -= gyroBiasY;
+    gz -= gyroBiasZ;
+
+    if (fabsf(gx) > ATTITUDE_GYRO_LIMIT_DPS || fabsf(gy) > ATTITUDE_GYRO_LIMIT_DPS ||
+        fabsf(gz) > ATTITUDE_GYRO_LIMIT_DPS) {
+      invalidateAttitude("gyro_limit");
+    }
+
+    float accelMag = sqrtf((ax * ax) + (ay * ay) + (az * az));
+    bool atRest = fabsf(accelMag - 1.0f) <= ATTITUDE_REST_ACCEL_TOL_G &&
+                  fabsf(gx) <= ATTITUDE_REST_GYRO_DPS && fabsf(gy) <= ATTITUDE_REST_GYRO_DPS &&
+                  fabsf(gz) <= ATTITUDE_REST_GYRO_DPS;
+
+    if (flightState == FlightState::Idle && !missionStarted && atRest) {
+      // On the pad: the start attitude comes from gravity (yaw 0). Never during a flight.
+      if (!levelFilterPrimed) {
+        levelAx = ax;
+        levelAy = ay;
+        levelAz = az;
+        levelFilterPrimed = true;
+      } else {
+        levelAx += ATTITUDE_LEVEL_FILTER_ALPHA * (ax - levelAx);
+        levelAy += ATTITUDE_LEVEL_FILTER_ALPHA * (ay - levelAy);
+        levelAz += ATTITUDE_LEVEL_FILTER_ALPHA * (az - levelAz);
+      }
+      if (attitudeLevelFromAccel(attitude, levelAx, levelAy, levelAz)) {
+        attitudeValid = true;
+        attitudeInvalidReason = "none";
+      }
+      attitudeLastUs = nowUs;
+    } else {
+      levelFilterPrimed = false;
+      if (attitude.levelled) {
+        uint32_t stepUs = nowUs - attitudeLastUs;
+        if (stepUs > ATTITUDE_MAX_STEP_US) {
+          invalidateAttitude("gap");
+        } else {
+          attitudeIntegrateGyro(attitude, gx, gy, gz, static_cast<float>(stepUs) * 1e-6f);
+        }
+        attitudeLastUs = nowUs;
+      }
+    }
+  } else {
+    fastImuReadFailsTotal++;
+    if (missionStarted) {
+      flightFastImuReadFails++;
+    }
+    // A single failed read is bridged by the next step (up to ATTITUDE_MAX_STEP_US).
+  }
+
+  uint32_t tickUs = micros() - nowUs;
+  fastImuTicksWindow++;
+  if (tickUs > fastImuTickMaxUsWindow) {
+    fastImuTickMaxUsWindow = tickUs;
+  }
+  if (missionStarted) {
+    flightFastImuTicks++;
+    if (tickUs > flightFastImuTickMaxUs) {
+      flightFastImuTickMaxUs = tickUs;
+    }
+  }
 }
 
 bool missionAtSafeGroundState() {
@@ -2830,6 +3011,8 @@ void setup() {
 }
 
 void loop() {
+  loopStartUs = micros();
+  runFastImuTick();
   uint32_t now = millis();
 
   while (Serial.available() > 0) {
@@ -2935,7 +3118,19 @@ void loop() {
     if (now - lastLogMs >= 1000) {
       lastLogMs = now;
       printRuntimeSummary();
+      printTimingSummary();
     }
+  }
+
+  // Second chance in the same pass: the 20 Hz block above can take a few ms.
+  runFastImuTick();
+
+  uint32_t loopUs = micros() - loopStartUs;
+  if (loopUs > loopMaxUsWindow) {
+    loopMaxUsWindow = loopUs;
+  }
+  if (missionStarted && loopUs > flightLoopMaxUs) {
+    flightLoopMaxUs = loopUs;
   }
 
   delay(1);

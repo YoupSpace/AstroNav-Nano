@@ -86,47 +86,59 @@ ImuSample decodeSample(const uint8_t *rawData) {
   return sample;
 }
 
-bool readImuFrame(float &ax, float &ay, float &az, float &gx, float &gy, float &gz) {
+// One SPI read of the IMU data registers. False if the bus returned all 0x00 or all 0xFF.
+static bool readImuFrameAttempt(float &ax, float &ay, float &az, float &gx, float &gy, float &gz) {
   uint8_t rawData[12] = {0};
 
+  // Set the SPI mode before selecting the chip: the barometer uses mode 0 and the IMU
+  // mode 3, so switching with CS already low would give the IMU a stray clock edge.
+  SPI.beginTransaction(spiSettings);
+  digitalWrite(PIN_CS_IMU, LOW);
+  SPI.transfer(ICM_REG_ACCEL_DATA_X1_UI | 0x80);
+  for (int i = 0; i < 12; i++) {
+    rawData[i] = SPI.transfer(0x00);
+  }
+  digitalWrite(PIN_CS_IMU, HIGH);
+  SPI.endTransaction();
+
+  bool allZero = true;
+  bool allFF = true;
+  for (int i = 0; i < 12; i++) {
+    if (rawData[i] != 0x00) {
+      allZero = false;
+    }
+    if (rawData[i] != 0xFF) {
+      allFF = false;
+    }
+  }
+
+  if (allZero || allFF) {
+    return false;
+  }
+
+  ImuSample sample = decodeSample(rawData);
+  ax = static_cast<float>(sample.ax) / ACCEL_LSB_PER_G;
+  ay = static_cast<float>(sample.ay) / ACCEL_LSB_PER_G;
+  az = static_cast<float>(sample.az) / ACCEL_LSB_PER_G;
+  gx = static_cast<float>(sample.gx) / GYRO_LSB_PER_DPS;
+  gy = static_cast<float>(sample.gy) / GYRO_LSB_PER_DPS;
+  gz = static_cast<float>(sample.gz) / GYRO_LSB_PER_DPS;
+  return true;
+}
+
+bool readImuFrame(float &ax, float &ay, float &az, float &gx, float &gy, float &gz) {
   for (int attempt = 0; attempt < 4; attempt++) {
-    // Set the SPI mode before selecting the chip: the barometer uses mode 0 and the IMU
-    // mode 3, so switching with CS already low would give the IMU a stray clock edge.
-    SPI.beginTransaction(spiSettings);
-    digitalWrite(PIN_CS_IMU, LOW);
-    SPI.transfer(ICM_REG_ACCEL_DATA_X1_UI | 0x80);
-    for (int i = 0; i < 12; i++) {
-      rawData[i] = SPI.transfer(0x00);
-    }
-    digitalWrite(PIN_CS_IMU, HIGH);
-    SPI.endTransaction();
-
-    bool allZero = true;
-    bool allFF = true;
-    for (int i = 0; i < 12; i++) {
-      if (rawData[i] != 0x00) {
-        allZero = false;
-      }
-      if (rawData[i] != 0xFF) {
-        allFF = false;
-      }
-    }
-
-    if (!allZero && !allFF) {
-      ImuSample sample = decodeSample(rawData);
-      ax = static_cast<float>(sample.ax) / ACCEL_LSB_PER_G;
-      ay = static_cast<float>(sample.ay) / ACCEL_LSB_PER_G;
-      az = static_cast<float>(sample.az) / ACCEL_LSB_PER_G;
-      gx = static_cast<float>(sample.gx) / GYRO_LSB_PER_DPS;
-      gy = static_cast<float>(sample.gy) / GYRO_LSB_PER_DPS;
-      gz = static_cast<float>(sample.gz) / GYRO_LSB_PER_DPS;
+    if (readImuFrameAttempt(ax, ay, az, gx, gy, gz)) {
       return true;
     }
-
     delay(2);
   }
 
   return false;
+}
+
+bool readImuFrameOnce(float &ax, float &ay, float &az, float &gx, float &gy, float &gz) {
+  return readImuFrameAttempt(ax, ay, az, gx, gy, gz);
 }
 
 bool verifyImuStream() {
