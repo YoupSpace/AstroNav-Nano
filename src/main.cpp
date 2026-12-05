@@ -377,6 +377,7 @@ uint32_t sampleLateMaxMsWindow = 0;
 // Since boot, printed in [TIMING] once per second (tick count and maxima per 1 s window).
 uint32_t fastImuTicksWindow = 0;
 uint32_t fastImuTickMaxUsWindow = 0;
+uint32_t fastImuIntervalMaxUsWindow = 0;   // longest time between two ticks (target 5000)
 uint32_t loopMaxUsWindow = 0;
 uint32_t fastImuGapsTotal = 0;
 uint32_t fastImuReadFailsTotal = 0;
@@ -2309,12 +2310,14 @@ void printTimingSummary() {
     char line[256];
     int length = snprintf(line, sizeof(line),
                           "[TIMING] imu_hz=%lu gaps=%lu read_fails=%lu tick_max_us=%lu "
+                          "tick_gap_max_us=%lu "
                           "loop_max_us=%lu sample_gaps=%lu sample_late_max_ms=%lu imu_retries=%lu "
                           "attitude=%s tilt_deg=%.1f bias_still_s=%.1f\n",
                           static_cast<unsigned long>(fastImuTicksWindow),
                           static_cast<unsigned long>(fastImuGapsTotal),
                           static_cast<unsigned long>(fastImuReadFailsTotal),
                           static_cast<unsigned long>(fastImuTickMaxUsWindow),
+                          static_cast<unsigned long>(fastImuIntervalMaxUsWindow),
                           static_cast<unsigned long>(loopMaxUsWindow),
                           static_cast<unsigned long>(sampleGapsSinceBoot),
                           static_cast<unsigned long>(sampleLateMaxMsWindow),
@@ -2332,6 +2335,7 @@ void printTimingSummary() {
   }
   fastImuTicksWindow = 0;
   fastImuTickMaxUsWindow = 0;
+  fastImuIntervalMaxUsWindow = 0;
   loopMaxUsWindow = 0;
   sampleLateMaxMsWindow = 0;
 }
@@ -2381,6 +2385,9 @@ void runFastImuTick() {
     fastImuNextUs += FAST_IMU_PERIOD_US;
   } else {
     fastImuNextUs = nowUs + FAST_IMU_PERIOD_US;
+  }
+  if (sinceLastUs > fastImuIntervalMaxUsWindow) {
+    fastImuIntervalMaxUsWindow = sinceLastUs;
   }
   if (hadPrevious && sinceLastUs > FAST_IMU_LATE_US) {
     fastImuGapsTotal++;

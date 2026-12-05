@@ -126,3 +126,4 @@ void writeRegister(uint8_t csPin, uint8_t regAddr, uint8_t value, SPISettings se
 void writeRegister(uint8_t csPin, uint8_t regAddr, uint8_t value);
 ImuSample decodeSample(const uint8_t *rawData);
 float magnitude3(float x, float y, float z);  // defined in main.cpp
+void runFastImuTick();                         // defined in main.cpp: 200 Hz attitude tick

@@ -55,6 +55,9 @@ bool readInputVoltage(float &voltage) {
 
   for (int i = 0; i < samples; i++) {
     total += static_cast<uint32_t>(analogRead(PIN_VIN_SENSE));
+    // This average takes about 8 ms, every 20 Hz sample: keep the 200 Hz attitude tick on
+    // schedule meanwhile. It returns at once when no tick is due or it is not running.
+    runFastImuTick();
     delay(1);
   }
 
