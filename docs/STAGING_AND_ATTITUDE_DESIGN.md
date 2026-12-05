@@ -32,13 +32,21 @@ three axes go into one quaternion.
 
 ### Start value (on the pad)
 
-- In `Idle`, while the board is at rest (accel magnitude within 1 ± 0.05 g and gyro calm),
-  the attitude is re-set from the accelerometer every fast tick (low-pass filtered). This
-  gives the start tilt relative to gravity. Yaw starts at 0.
-- The gyro bias comes from the existing pad calibration (`gyroBiasX/Y/Z`).
-- As soon as the board is not at rest, re-levelling stops and the gyro integration takes
-  over. Re-levelling therefore never sees launch acceleration, even before launch detection
-  (which needs 3 samples, 150 ms) confirms the launch.
+- In `Idle` the gyro is integrated and, whenever gravity is the only force (accel magnitude
+  within 0.05 g of the value measured at pad calibration, all rates below 30 deg/s), the
+  attitude is pulled toward the accelerometer's "up" (complementary filter, ~1 s time
+  constant). Rocking on the rod in the wind is fine; drift cannot build up on the pad.
+  Yaw starts at 0 and is not corrected (gravity cannot see it).
+- Under thrust the accelerometer reads far more than 1 g, so the correction stops at the first
+  moment of thrust, before launch detection (3 samples, 150 ms) confirms the launch.
+- Gyro bias: the attitude keeps its own copy, starting from the boot calibration, refined
+  (~2 s time constant) while the board is truly still. "Still" is judged by the accelerometer
+  direction not moving more than 0.5 deg, because a bad boot bias (calibration accepts up to
+  20 deg/s of turning) makes a still board look like it turns. The 20 Hz log, yaw and
+  `GYROTEST` keep the boot bias, so nothing else changes.
+- At launch the attitude counts as valid only if: it is levelled, the bias has had at least
+  2 s of still time (`bias_unverified` otherwise), and the last accelerometer correction is at
+  most 5 s old (`stale_level` otherwise).
 
 ### Integration
 
@@ -62,7 +70,23 @@ The attitude is marked invalid for the rest of the flight (and staging is then b
 
 `ACCEL_CONFIG0 = 0x06` and `GYRO_CONFIG0 = 0x06` also set the IMU's internal output data rate.
 Code 6 is 800 Hz on the ICM-45686 (low-noise mode only; `PWR_MGMT0 = 0x0F` puts both sensors in
-low-noise mode). Reading at 200 Hz from an 800 Hz stream is fine.
+low-noise mode).
+
+Anti-aliasing: the tick takes one sample every 5 ms from the 800 Hz stream, so vibration above
+100 Hz (motor buzz) would alias into a false rotation. After reset the gyro UI low-pass is
+bypassed (`IPREG_SYS1_REG_172`, reset 0x80, `GYRO_UI_LPFBW_SEL = 000`) and the FIR anti-alias
+filter is off (`IPREG_SYS1_REG_166`, reset 0x1B, `GYRO_SRC_CTRL = 0`). `configureImu()` now sets
+`GYRO_UI_LPFBW_SEL = 011` (ODR/16 = 50 Hz) through the indirect register interface
+(DS-000577 section 14: `IREG_ADDR_15_8` 0x7C, `IREG_ADDR_7_0` 0x7D, `IREG_DATA` 0x7E, IPREG_SYS1
+base 0xA400, at least 4 us between accesses) and reads it back. If the read-back fails, the
+board still flies, but the attitude reads `no_gyro_lpf` and is never valid.
+
+This also filters the gyro values in the 20 Hz log (and yaw) at 50 Hz: less aliasing there
+too. Rocket attitude motion is far below 50 Hz. The accelerometer is not filtered, so launch
+detection and the logged peak acceleration are unchanged.
+
+Still worth checking on the first flight with this build: if the tilt drifts during boost on a
+straight flight, read the FIFO and integrate every 800 Hz sample.
 
 ## Part 2: keeping everything else undisturbed
 
@@ -206,10 +230,13 @@ rules for electronic staging before any two-stage flight.
 
 1. **Measurement build first.** Only the new timing counters and the fast IMU read, attitude
    computed but not used for anything. Serial prints a `[TIMING]` line every second
-   (`imu_hz`, `gaps`, `read_fails`, `tick_max_us`, `loop_max_us`, `sample_gaps`, `attitude`,
-   `tilt_deg`); the flight log footer gets `FAST_IMU_*`, `LOOP_MAX_US` and `ATTITUDE`. Run 30
-   minutes in `Idle` on a battery, plus a normal flight: `imu_hz` about 200, `gaps`,
-   `read_fails` and `sample_gaps` 0.
+   (`imu_hz`, `gaps`, `read_fails`, `tick_max_us`, `loop_max_us`, `sample_gaps`,
+   `sample_late_max_ms`, `imu_retries`, `attitude`, `tilt_deg`, `bias_still_s`); the flight log
+   footer gets `FAST_IMU_*`, `LOOP_MAX_US` and `ATTITUDE`. `sample_gaps` here counts lost 20 Hz
+   ticks since boot, Idle included (the per-flight `SAMPLE_GAPS` in the log is unchanged). The
+   line is skipped, never waited for, when the USB host is not reading. Run 30 minutes in
+   `Idle` on a battery, plus a normal flight: `imu_hz` about 200; `gaps`, `read_fails`,
+   `sample_gaps` and `imu_retries` 0.
 2. **Unit tests** for the quaternion maths: 90 deg about each axis, tilt then spin and spin then
    tilt, normalisation, the saturation flag.
 3. **Bench**: a serial command that prints the tilt, like `GYROTEST`. Tilt the board against a

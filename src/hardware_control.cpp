@@ -131,6 +131,7 @@ bool readImuFrame(float &ax, float &ay, float &az, float &gx, float &gy, float &
     if (readImuFrameAttempt(ax, ay, az, gx, gy, gz)) {
       return true;
     }
+    imuReadRetries++;
     delay(2);
   }
 
@@ -161,6 +162,47 @@ bool verifyImuStream() {
   }
 
   return validSamples >= 6;
+}
+
+// Indirect registers (DS-000577 section 14): the 16-bit address goes to IREG_ADDR_15_8 /
+// IREG_ADDR_7_0 and the data to IREG_DATA, as one burst write. Reads are pre-fetched when CS
+// goes high after the address. At least 4 us between IREG accesses.
+static void writeImuIreg(uint16_t address, uint8_t value) {
+  SPI.beginTransaction(spiSettings);
+  digitalWrite(PIN_CS_IMU, LOW);
+  SPI.transfer(ICM_REG_IREG_ADDR_15_8 & 0x7F);
+  SPI.transfer(static_cast<uint8_t>(address >> 8));
+  SPI.transfer(static_cast<uint8_t>(address & 0xFF));
+  SPI.transfer(value);
+  digitalWrite(PIN_CS_IMU, HIGH);
+  SPI.endTransaction();
+  delayMicroseconds(IMU_IREG_GAP_US);
+}
+
+static uint8_t readImuIreg(uint16_t address) {
+  SPI.beginTransaction(spiSettings);
+  digitalWrite(PIN_CS_IMU, LOW);
+  SPI.transfer(ICM_REG_IREG_ADDR_15_8 & 0x7F);
+  SPI.transfer(static_cast<uint8_t>(address >> 8));
+  SPI.transfer(static_cast<uint8_t>(address & 0xFF));
+  digitalWrite(PIN_CS_IMU, HIGH);
+  SPI.endTransaction();
+  delayMicroseconds(IMU_IREG_GAP_US);
+  uint8_t value = readRegister(PIN_CS_IMU, ICM_REG_IREG_DATA, spiSettings);
+  delayMicroseconds(IMU_IREG_GAP_US);
+  return value;
+}
+
+// GYRO_UI_LPFBW_SEL is bits 2:0 of IPREG_SYS1_REG_172 (reset 0x80: bypass). Keeps the other
+// bits, sets ODR/16, and reads it back.
+bool configureGyroUiLowPass() {
+  uint8_t current = readImuIreg(ICM_IREG_GYRO_UI_LPF);
+  uint8_t wanted = static_cast<uint8_t>((current & ~0x07) | ICM_GYRO_UI_LPFBW_ODR_DIV16);
+  writeImuIreg(ICM_IREG_GYRO_UI_LPF, wanted);
+  uint8_t readBack = readImuIreg(ICM_IREG_GYRO_UI_LPF);
+  Serial.printf("[BOOT] gyro_ui_lpf reg=0x%02X wanted=0x%02X read=0x%02X ok=%s\n",
+                current, wanted, readBack, (readBack == wanted) ? "YES" : "NO");
+  return readBack == wanted;
 }
 
 bool configureImu() {
@@ -195,6 +237,11 @@ bool configureImu() {
 
   writeRegister(PIN_CS_IMU, ICM_REG_REG_MISC2, 0x02, spiSettings);
   delay(5);
+  // Gyro UI low-pass at ODR/16 (50 Hz at 800 Hz), set while the sensors are still off. After
+  // reset it is bypassed (and the FIR anti-alias filter is off too), so vibration above
+  // 100 Hz would alias into the 200 Hz attitude tick and the 20 Hz log. Not part of
+  // imuConfigOk: a failure here only blocks the gyro attitude, never the flight.
+  imuGyroLpfOk = configureGyroUiLowPass();
   writeRegister(PIN_CS_IMU, ICM_REG_PWR_MGMT0, 0x0F, spiSettings);
   writeRegister(PIN_CS_IMU, ICM_REG_ACCEL_CONFIG0, 0x06, spiSettings);
   writeRegister(PIN_CS_IMU, ICM_REG_GYRO_CONFIG0, 0x06, spiSettings);
@@ -263,6 +310,7 @@ bool calibratePadOrientation() {
         gravityAxisY = accelSumY * invCount;
         gravityAxisZ = accelSumZ * invCount;
         float gravityMag = magnitude3(gravityAxisX, gravityAxisY, gravityAxisZ);
+        padGravityMagG = gravityMag;
         if (gravityMag > 0.01f) {
           gravityAxisX /= gravityMag;
           gravityAxisY /= gravityMag;

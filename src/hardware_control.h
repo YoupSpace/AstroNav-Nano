@@ -48,6 +48,12 @@ extern float gravityAxisZ;
 extern float gyroBiasX;
 extern float gyroBiasY;
 extern float gyroBiasZ;
+// Accelerometer magnitude at rest from the pad calibration (about 1 g; not scale-corrected).
+extern float padGravityMagG;
+// True when the gyro UI low-pass (ODR/16) was written and read back at IMU configuration.
+extern bool imuGyroLpfOk;
+// Failed IMU read attempts in readImuFrame (each one costs a 2 ms delay), since boot.
+extern uint32_t imuReadRetries;
 extern float filteredTemperature;
 extern float filteredPressure;
 extern float filteredAltitude;
@@ -89,12 +95,21 @@ constexpr uint8_t ICM_REG_PWR_MGMT0 = 0x10;
 constexpr uint8_t ICM_REG_ACCEL_CONFIG0 = 0x1B;
 constexpr uint8_t ICM_REG_GYRO_CONFIG0 = 0x1C;
 constexpr uint8_t ICM_REG_REG_MISC2 = 0x7F;
+// Indirect register access (DS-000577 section 14 and register map).
+constexpr uint8_t ICM_REG_IREG_ADDR_15_8 = 0x7C;
+constexpr uint8_t ICM_REG_IREG_DATA = 0x7E;
+constexpr uint32_t IMU_IREG_GAP_US = 10;   // datasheet minimum: 4 us
+// IPREG_SYS1 base 0xA400 + REG_172 (0xAC): GYRO_UI_LPFBW_SEL in bits 2:0.
+constexpr uint16_t ICM_IREG_GYRO_UI_LPF = 0xA4AC;
+// 000 bypass, 001 ODR/4, 010 ODR/8, 011 ODR/16, 100 ODR/32, 101 ODR/64, 110/111 ODR/128.
+constexpr uint8_t ICM_GYRO_UI_LPFBW_ODR_DIV16 = 0x03;
 
 bool testCoreTick();
 bool testHeap();
 bool readInputVoltage(float &voltage);
 bool readBaroSample(float &temperature, float &pressureHpa);
 bool readImuFrame(float &ax, float &ay, float &az, float &gx, float &gy, float &gz);
+bool configureGyroUiLowPass();
 // Single attempt, no retry and no delay: for the 200 Hz attitude tick, which must never stall.
 bool readImuFrameOnce(float &ax, float &ay, float &az, float &gx, float &gy, float &gz);
 bool verifyImuStream();

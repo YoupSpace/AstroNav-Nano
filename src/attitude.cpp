@@ -82,6 +82,26 @@ void attitudeIntegrateGyro(Attitude &att, float gxDps, float gyDps, float gzDps,
   normalise(att);
 }
 
+void attitudeCorrectFromAccel(Attitude &att, float ax, float ay, float az, float kp, float dtSeconds) {
+  float n = sqrtf(ax * ax + ay * ay + az * az);
+  if (n < 0.5f) {
+    return;
+  }
+  float mx = ax / n;
+  float my = ay / n;
+  float mz = az / n;
+  // Estimated world up in board coordinates: third row of the rotation matrix.
+  float vx = 2.0f * (att.x * att.z - att.w * att.y);
+  float vy = 2.0f * (att.y * att.z + att.w * att.x);
+  float vz = att.w * att.w - att.x * att.x - att.y * att.y + att.z * att.z;
+  // Error = measured x estimated; turning by kp * error closes the gap (Mahony P term).
+  float ex = my * vz - mz * vy;
+  float ey = mz * vx - mx * vz;
+  float ez = mx * vy - my * vx;
+  attitudeIntegrateGyro(att, kp * ex * RAD_TO_DEG_F, kp * ey * RAD_TO_DEG_F, kp * ez * RAD_TO_DEG_F,
+                        dtSeconds);
+}
+
 float attitudeTiltDeg(const Attitude &att) {
   // World Z component of board X rotated into the world frame: 2 (x z - w y).
   float upComponent = 2.0f * (att.x * att.z - att.w * att.y);

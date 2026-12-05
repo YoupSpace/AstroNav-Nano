@@ -25,6 +25,11 @@ bool attitudeLevelFromAccel(Attitude &att, float ax, float ay, float az);
 // Uses the exact axis-angle step, so a constant rate within the step is integrated exactly.
 void attitudeIntegrateGyro(Attitude &att, float gxDps, float gyDps, float gzDps, float dtSeconds);
 
+// Pulls the attitude toward the "up" the accelerometer measures (gravity reaction, in g), at
+// kp rad/s per radian of error, over dtSeconds. Only for when gravity is the main force
+// (on the pad): never under thrust or in free fall. Yaw is not observable and is left alone.
+void attitudeCorrectFromAccel(Attitude &att, float ax, float ay, float az, float kp, float dtSeconds);
+
 // Angle in degrees between the rocket's long axis and vertical, 0 = pointing straight up the
 // way it stood when levelled, 180 = upside down.
 float attitudeTiltDeg(const Attitude &att);

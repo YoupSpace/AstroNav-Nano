@@ -329,22 +329,51 @@ float gyroBiasZ = 0.0f;
 static constexpr uint32_t FAST_IMU_PERIOD_US = 5000;
 static constexpr uint32_t FAST_IMU_LATE_US = 10000;       // a tick this late counts as a gap
 static constexpr uint32_t ATTITUDE_MAX_STEP_US = 20000;   // longer: attitude no longer trusted
-static constexpr float ATTITUDE_REST_ACCEL_TOL_G = 0.05f;
-static constexpr float ATTITUDE_REST_GYRO_DPS = 10.0f;
 static constexpr float ATTITUDE_GYRO_LIMIT_DPS = 3900.0f; // range is +-4000 deg/s
-static constexpr float ATTITUDE_LEVEL_FILTER_ALPHA = 0.05f;
+// On the pad (Idle) the gyro attitude is pulled toward the accelerometer's "up" whenever
+// gravity is the only force: accel magnitude within this of the calibrated pad value and the
+// board not turning fast. Rocking in the wind is fine; thrust or a bump is not.
+static constexpr float ATTITUDE_ACCEL_FIX_TOL_G = 0.05f;
+static constexpr float ATTITUDE_ACCEL_FIX_MAX_GYRO_DPS = 30.0f;
+static constexpr float ATTITUDE_ACCEL_FIX_KP = 1.0f;       // rad/s per rad: ~1 s time constant
+// At launch the last accelerometer fix must be at most this old, or the attitude is stale.
+static constexpr uint32_t ATTITUDE_MAX_FIX_AGE_US = 5000000;
+// Gyro bias for the attitude only (the 20 Hz log, yaw and GYROTEST keep the boot bias).
+// Refined while the board is truly still in Idle: accel within this of the pad value and
+// every axis below this rate, for at least ATTITUDE_BIAS_SETTLE_TICKS in a row.
+static constexpr float ATTITUDE_BIAS_REST_ACCEL_TOL_G = 0.03f;
+static constexpr float ATTITUDE_BIAS_REST_GYRO_DPS = 3.0f;
+static constexpr float ATTITUDE_BIAS_UNVERIFIED_GYRO_DPS = 20.0f;  // = boot calibration's limit
+// The accel direction may move at most 0.5 deg during a still spell (cos 0.5 deg).
+static constexpr float ATTITUDE_BIAS_MAX_TILT_COS = 0.99996f;
+static constexpr uint16_t ATTITUDE_BIAS_SETTLE_TICKS = 40;    // 200 ms
+static constexpr float ATTITUDE_BIAS_FILTER_ALPHA = 0.0025f;  // ~2 s time constant at 200 Hz
+// The boot bias may come from a board that was still turning slowly: the attitude is only
+// trusted after this much still time with the refined bias (2 s).
+static constexpr uint16_t ATTITUDE_BIAS_MIN_REST_TICKS = 400;
 Attitude attitude;
 bool attitudeValid = false;
 const char *attitudeInvalidReason = "not_levelled";
 uint32_t attitudeLastUs = 0;
-float levelAx = 0.0f;
-float levelAy = 0.0f;
-float levelAz = 1.0f;
-bool levelFilterPrimed = false;
+uint32_t attitudeLastFixUs = 0;
+float attitudeBiasX = 0.0f;
+float attitudeBiasY = 0.0f;
+float attitudeBiasZ = 0.0f;
+uint16_t attitudeBiasSettleTicks = 0;
+float attitudeBiasRefX = 0.0f;
+float attitudeBiasRefY = 0.0f;
+float attitudeBiasRefZ = 1.0f;
+uint16_t attitudeBiasRestTicks = 0;
+float padGravityMagG = 1.0f;
+uint32_t imuReadRetries = 0;
+bool imuGyroLpfOk = false;
 bool fastImuRunning = false;
 uint32_t fastImuLastUs = 0;
 uint32_t fastImuNextUs = 0;
 uint32_t loopStartUs = 0;
+// 20 Hz sample tick health while the fast tick runs (Idle included), since boot / per window.
+uint32_t sampleGapsSinceBoot = 0;
+uint32_t sampleLateMaxMsWindow = 0;
 // Since boot, printed in [TIMING] once per second (tick count and maxima per 1 s window).
 uint32_t fastImuTicksWindow = 0;
 uint32_t fastImuTickMaxUsWindow = 0;
@@ -2273,23 +2302,38 @@ void printRuntimeSummary() {
 }
 
 // Timing of the 200 Hz attitude tick, once per second while it runs. imu_hz should read
-// ~200 and gaps/read_fails/sample_gaps should stay 0; the maxima are per 1 s window.
+// ~200; gaps, read_fails, sample_gaps and imu_retries should stay 0. The maxima are per 1 s
+// window; the counts are since boot (sample_gaps: 20 Hz ticks lost while the fast tick runs).
 void printTimingSummary() {
   if (fastImuRunning) {
-    Serial.printf("[TIMING] imu_hz=%lu gaps=%lu read_fails=%lu tick_max_us=%lu loop_max_us=%lu "
-                  "sample_gaps=%lu attitude=%s tilt_deg=%.1f\n",
-                  static_cast<unsigned long>(fastImuTicksWindow),
-                  static_cast<unsigned long>(fastImuGapsTotal),
-                  static_cast<unsigned long>(fastImuReadFailsTotal),
-                  static_cast<unsigned long>(fastImuTickMaxUsWindow),
-                  static_cast<unsigned long>(loopMaxUsWindow),
-                  static_cast<unsigned long>(sampleGaps),
-                  attitudeValid ? "valid" : attitudeInvalidReason,
-                  attitude.levelled ? attitudeTiltDeg(attitude) : 0.0f);
+    char line[256];
+    int length = snprintf(line, sizeof(line),
+                          "[TIMING] imu_hz=%lu gaps=%lu read_fails=%lu tick_max_us=%lu "
+                          "loop_max_us=%lu sample_gaps=%lu sample_late_max_ms=%lu imu_retries=%lu "
+                          "attitude=%s tilt_deg=%.1f bias_still_s=%.1f\n",
+                          static_cast<unsigned long>(fastImuTicksWindow),
+                          static_cast<unsigned long>(fastImuGapsTotal),
+                          static_cast<unsigned long>(fastImuReadFailsTotal),
+                          static_cast<unsigned long>(fastImuTickMaxUsWindow),
+                          static_cast<unsigned long>(loopMaxUsWindow),
+                          static_cast<unsigned long>(sampleGapsSinceBoot),
+                          static_cast<unsigned long>(sampleLateMaxMsWindow),
+                          static_cast<unsigned long>(imuReadRetries),
+                          attitudeValid ? "valid" : attitudeInvalidReason,
+                          attitude.levelled ? attitudeTiltDeg(attitude) : 0.0f,
+                          static_cast<float>(attitudeBiasRestTicks) * (FAST_IMU_PERIOD_US * 1e-6f));
+    if (length >= static_cast<int>(sizeof(line))) {
+      length = static_cast<int>(sizeof(line)) - 1;
+    }
+    // Debug output only: skip the line rather than wait when the USB host is not reading.
+    if (length > 0 && Serial.availableForWrite() >= length) {
+      Serial.write(reinterpret_cast<const uint8_t *>(line), static_cast<size_t>(length));
+    }
   }
   fastImuTicksWindow = 0;
   fastImuTickMaxUsWindow = 0;
   loopMaxUsWindow = 0;
+  sampleLateMaxMsWindow = 0;
 }
 
 bool fastImuStateActive() {
@@ -2310,7 +2354,6 @@ void runFastImuTick() {
   uint32_t nowUs = micros();
   if (!imuInitialized || !fastImuStateActive()) {
     fastImuRunning = false;
-    levelFilterPrimed = false;
     return;
   }
   if (fastImuRunning && static_cast<int32_t>(nowUs - fastImuNextUs) < 0) {
@@ -2318,6 +2361,17 @@ void runFastImuTick() {
   }
 
   bool hadPrevious = fastImuRunning;
+  if (!hadPrevious) {
+    // (Re)start after Calibrating: take the fresh boot bias and level again from scratch.
+    attitudeBiasX = gyroBiasX;
+    attitudeBiasY = gyroBiasY;
+    attitudeBiasZ = gyroBiasZ;
+    attitudeBiasSettleTicks = 0;
+    attitudeBiasRestTicks = 0;
+    attitude.levelled = false;
+    attitudeValid = false;
+    attitudeInvalidReason = "not_levelled";
+  }
   uint32_t sinceLastUs = hadPrevious ? (nowUs - fastImuLastUs) : 0;
   fastImuRunning = true;
   fastImuLastUs = nowUs;
@@ -2342,49 +2396,109 @@ void runFastImuTick() {
   float gy = 0.0f;
   float gz = 0.0f;
   if (readImuFrameOnce(ax, ay, az, gx, gy, gz)) {
-    gx -= gyroBiasX;
-    gy -= gyroBiasY;
-    gz -= gyroBiasZ;
+    float rawGx = gx;
+    float rawGy = gy;
+    float rawGz = gz;
+    gx -= attitudeBiasX;
+    gy -= attitudeBiasY;
+    gz -= attitudeBiasZ;
+    float maxRate = fmaxf(fabsf(gx), fmaxf(fabsf(gy), fabsf(gz)));
+    float accelOffG = fabsf(sqrtf((ax * ax) + (ay * ay) + (az * az)) - padGravityMagG);
+    uint32_t stepUs = nowUs - attitudeLastUs;
+    bool stepOk = attitude.levelled && stepUs <= ATTITUDE_MAX_STEP_US;
+    float stepS = static_cast<float>(stepUs) * 1e-6f;
 
-    if (fabsf(gx) > ATTITUDE_GYRO_LIMIT_DPS || fabsf(gy) > ATTITUDE_GYRO_LIMIT_DPS ||
-        fabsf(gz) > ATTITUDE_GYRO_LIMIT_DPS) {
-      invalidateAttitude("gyro_limit");
-    }
+    if (flightState == FlightState::Idle && !missionStarted) {
+      // On the pad. Everything here stops at launch: under thrust the accelerometer no longer
+      // reads gravity, and launch detection itself takes 150 ms, so the gates below (accel
+      // close to the pad value) already stop it at the first moment of thrust.
 
-    float accelMag = sqrtf((ax * ax) + (ay * ay) + (az * az));
-    bool atRest = fabsf(accelMag - 1.0f) <= ATTITUDE_REST_ACCEL_TOL_G &&
-                  fabsf(gx) <= ATTITUDE_REST_GYRO_DPS && fabsf(gy) <= ATTITUDE_REST_GYRO_DPS &&
-                  fabsf(gz) <= ATTITUDE_REST_GYRO_DPS;
-
-    if (flightState == FlightState::Idle && !missionStarted && atRest) {
-      // On the pad: the start attitude comes from gravity (yaw 0). Never during a flight.
-      if (!levelFilterPrimed) {
-        levelAx = ax;
-        levelAy = ay;
-        levelAz = az;
-        levelFilterPrimed = true;
-      } else {
-        levelAx += ATTITUDE_LEVEL_FILTER_ALPHA * (ax - levelAx);
-        levelAy += ATTITUDE_LEVEL_FILTER_ALPHA * (ay - levelAy);
-        levelAz += ATTITUDE_LEVEL_FILTER_ALPHA * (az - levelAz);
+      // Gyro bias, attitude only: refine while the board is truly still. "Still" is judged by
+      // the accelerometer direction staying put, not by the gyro alone: a bad boot bias makes
+      // a still board look like it turns. Until the bias is verified the gyro gate is as wide
+      // as the boot calibration's, so such a bias can still be corrected.
+      float gyroGate = (attitudeBiasRestTicks < ATTITUDE_BIAS_MIN_REST_TICKS)
+                         ? ATTITUDE_BIAS_UNVERIFIED_GYRO_DPS
+                         : ATTITUDE_BIAS_REST_GYRO_DPS;
+      float accelNorm = sqrtf((ax * ax) + (ay * ay) + (az * az));
+      bool still = accelOffG <= ATTITUDE_BIAS_REST_ACCEL_TOL_G && maxRate <= gyroGate && accelNorm > 0.5f;
+      if (still) {
+        float ux = ax / accelNorm;
+        float uy = ay / accelNorm;
+        float uz = az / accelNorm;
+        if (attitudeBiasSettleTicks == 0) {
+          attitudeBiasRefX = ux;
+          attitudeBiasRefY = uy;
+          attitudeBiasRefZ = uz;
+        } else if ((ux * attitudeBiasRefX) + (uy * attitudeBiasRefY) + (uz * attitudeBiasRefZ) <
+                   ATTITUDE_BIAS_MAX_TILT_COS) {
+          still = false;   // slowly turning: the direction moved since this still spell began
+        }
       }
-      if (attitudeLevelFromAccel(attitude, levelAx, levelAy, levelAz)) {
+      if (still) {
+        if (attitudeBiasSettleTicks < ATTITUDE_BIAS_SETTLE_TICKS) {
+          attitudeBiasSettleTicks++;
+        } else {
+          attitudeBiasX += ATTITUDE_BIAS_FILTER_ALPHA * (rawGx - attitudeBiasX);
+          attitudeBiasY += ATTITUDE_BIAS_FILTER_ALPHA * (rawGy - attitudeBiasY);
+          attitudeBiasZ += ATTITUDE_BIAS_FILTER_ALPHA * (rawGz - attitudeBiasZ);
+          if (attitudeBiasRestTicks < 0xFFFF) {
+            attitudeBiasRestTicks++;
+          }
+        }
+      } else {
+        attitudeBiasSettleTicks = 0;
+      }
+
+      bool gravityOnly = accelOffG <= ATTITUDE_ACCEL_FIX_TOL_G &&
+                         maxRate <= ATTITUDE_ACCEL_FIX_MAX_GYRO_DPS;
+      if (!stepOk) {
+        // First tick, or a gap: start again from gravity when it can be seen.
+        attitude.levelled = false;
+        if (gravityOnly && attitudeLevelFromAccel(attitude, ax, ay, az)) {
+          attitudeLastFixUs = nowUs;
+        }
+      } else {
+        attitudeIntegrateGyro(attitude, gx, gy, gz, stepS);
+        if (gravityOnly) {
+          // Rocking on the rod is fine: this keeps pulling the attitude to the real "up",
+          // so gyro drift on the pad never builds up.
+          attitudeCorrectFromAccel(attitude, ax, ay, az, ATTITUDE_ACCEL_FIX_KP, stepS);
+          attitude.upSign = (ax >= 0.0f) ? 1.0f : -1.0f;
+          attitudeLastFixUs = nowUs;
+        }
+      }
+
+      // Re-judged every tick on the pad; the state at the moment of launch is what counts.
+      if (!imuGyroLpfOk) {
+        // Without the gyro low-pass, vibration aliases into the attitude.
+        attitudeValid = false;
+        attitudeInvalidReason = "no_gyro_lpf";
+      } else if (!attitude.levelled) {
+        attitudeValid = false;
+        attitudeInvalidReason = "not_levelled";
+      } else if (attitudeBiasRestTicks < ATTITUDE_BIAS_MIN_REST_TICKS) {
+        attitudeValid = false;
+        attitudeInvalidReason = "bias_unverified";
+      } else if (nowUs - attitudeLastFixUs > ATTITUDE_MAX_FIX_AGE_US) {
+        attitudeValid = false;
+        attitudeInvalidReason = "stale_level";
+      } else {
         attitudeValid = true;
         attitudeInvalidReason = "none";
       }
-      attitudeLastUs = nowUs;
-    } else {
-      levelFilterPrimed = false;
-      if (attitude.levelled) {
-        uint32_t stepUs = nowUs - attitudeLastUs;
-        if (stepUs > ATTITUDE_MAX_STEP_US) {
-          invalidateAttitude("gap");
-        } else {
-          attitudeIntegrateGyro(attitude, gx, gy, gz, static_cast<float>(stepUs) * 1e-6f);
-        }
-        attitudeLastUs = nowUs;
+    } else if (attitude.levelled) {
+      // In flight: gyro only. Anything that breaks the integration ends trust for this flight.
+      if (maxRate > ATTITUDE_GYRO_LIMIT_DPS) {
+        invalidateAttitude("gyro_limit");
+      }
+      if (!stepOk) {
+        invalidateAttitude("gap");
+      } else {
+        attitudeIntegrateGyro(attitude, gx, gy, gz, stepS);
       }
     }
+    attitudeLastUs = nowUs;
   } else {
     fastImuReadFailsTotal++;
     if (missionStarted) {
@@ -3044,11 +3158,20 @@ void loop() {
   }
 
   if (static_cast<int32_t>(now - nextSampleMs) >= 0) {
+    if (fastImuRunning) {
+      uint32_t lateMs = now - nextSampleMs;
+      if (lateMs > sampleLateMaxMsWindow) {
+        sampleLateMaxMsWindow = lateMs;
+      }
+    }
     // After a stall, resume on schedule instead of replaying a burst of samples with
     // the same timestamp (that would distort the fixed-interval velocity estimate).
     if (now - nextSampleMs >= SAMPLE_PERIOD_MS) {
       if (missionStarted) {
         sampleGaps++;
+      }
+      if (fastImuRunning) {
+        sampleGapsSinceBoot++;
       }
       nextSampleMs = now + SAMPLE_PERIOD_MS;
     } else {
