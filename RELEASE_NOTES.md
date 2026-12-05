@@ -1,3 +1,30 @@
+# AstroNav Nano Firmware v1.2.7
+
+The board now tracks its full orientation in flight, and the gyro is filtered against vibration. Updating does not erase your logs or settings. Flight decisions and the pyro work exactly as before.
+
+## Orientation
+
+- **3D orientation from the gyro, 200 times per second.** Until now the board only knew roll and pitch from the accelerometer, which is only right while the rocket stands still, and yaw from the gyro at 20 Hz. It now reads the gyro at 200 Hz and keeps track of its complete orientation, including the tilt from vertical. On the pad it keeps lining itself up with gravity, so it does not drift while you wait for launch; in flight it uses the gyro only. This is the groundwork for logging orientation and for a staging mode later on. In this version it does not change any flight decision.
+- **It never delays the 20 Hz flight logic.** The orientation runs in the gaps between the 20 Hz samples, reads the IMU once without retrying and never waits. Measured on a board for 30 minutes: 200 readings per second, no missed readings, and the 20 Hz samples at most 1 ms late.
+
+## Sensors
+
+- **Gyro low-pass filter switched on.** The IMU samples at 800 Hz, but its built-in gyro filter was off, so motor vibration could show up as slow, false rotation. The filter is now set to about 50 Hz. Logged gyro values and `yaw_deg` are smoother and more trustworthy under thrust. The board checks the setting at every startup and reports it on the serial line `[BOOT] gyro_ui_lpf ... ok=YES`.
+
+## Flight logs
+
+- **New summary lines** next to `SAMPLE_GAPS`, to check how the orientation tracking did in that flight:
+  - `FAST_IMU_TICKS`: number of 200 Hz readings during the flight.
+  - `FAST_IMU_GAPS`: times two readings were more than 10 ms apart instead of 5 ms. Should be 0.
+  - `FAST_IMU_READ_FAILS`: failed IMU reads. Should be 0.
+  - `FAST_IMU_TICK_MAX_US` and `LOOP_MAX_US`: the longest reading and the longest pass of the main loop, in microseconds.
+  - `ATTITUDE`: `valid`, or why the orientation could not be trusted (for example `not_levelled`, `bias_unverified`, `gap` or `gyro_limit`).
+- The CSV columns are unchanged, so Mission Control reads the logs as before.
+
+## Serial
+
+- **New `[TIMING]` line** once per second in flight mode, for testing: readings per second, gaps, read failures, timing maxima, the orientation status, the tilt in degrees and how long the board has been lying still.
+
 # AstroNav Nano Firmware v1.2.6
 
 Safety change. Updating does not erase your logs or settings.
