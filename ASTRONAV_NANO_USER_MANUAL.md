@@ -247,6 +247,7 @@ Compare the recorded state transitions with independent mission data and note an
 | `FIRE_PYRO_APOGEE=FALSE` detection-only tests | Pro (optional) | Tests detection and logging without automatic apogee output. | Still treat the board as energized and verify the physical circuit. |
 | `PYROTEST` | Dangerous test | Bench verification of the pyro output path. | Never connect live hardware. Send `PYROTEST` twice within five seconds; the output pulse is limited to one second. |
 | `GYROTEST` | Advanced | Checks that the gyro reports the right rotation. | Read-only: does not touch the pyro or the flight logic. |
+| `BAROTEST` | Advanced | Checks that the barometer sees the outside air. | Read-only: does not touch the pyro or the flight logic. |
 
 `PYROTEST` is a ground-only test: it is accepted only in `Idle` (flight mode, calibrated, before any launch), never in USB storage mode and never during or after a flight. It does not use up the flight pyro, so after replacing the igniter the board can still deploy on the next flight without a reboot. It is deliberately not part of the normal beginner workflow.
 
@@ -258,6 +259,18 @@ Compare the recorded state transitions with independent mission data and note an
 4. After 10 seconds the board prints `[GYROTEST] Result: x=... y=... z=... deg`. The axis you turned around (normally `z` for a flat turn) should read about ±90; the other two stay near 0.
 
 The total angle does not depend on how fast you turn. A reading of about 45 or about 180 means the gyro scale is wrong; do not fly and report it. The test stops early, with a `Cancelled` message, if the board leaves `Idle`, for example when a rough movement is taken as a launch.
+
+`BAROTEST` checks that the barometer can measure the flight. If its vent hole is clogged (for example by residue from an ejection charge, or flux after soldering), the board sees no climb and will not fire the pyro. It works only in `Idle` in flight mode, like `GYROTEST`.
+
+1. Let the board reach `Idle` and keep it still.
+2. Send `BAROTEST` over serial (115200 baud).
+3. For 60 seconds the board prints 5 lines per second: `p_hpa` (pressure), `t_c` (temperature), `alt_m` (height change since the first line) and `p_over_t`. During that time, change the air pressure without moving the board hard: walk up a flight of stairs (about 3 m should give about -0.35 hPa), or squeeze a closed bag around the board.
+4. At the end it prints `[BAROTEST] Result: ...` and a verdict:
+   - `the sensor sees outside air`: the barometer works.
+   - `the pressure only followed the temperature: the sensor sees a SEALED volume`: do not fly. Check the small vent hole on the barometer chip; a little isopropyl alcohol around it can clear residue. Also check the vent holes in your rocket.
+   - `no pressure change seen`: fine if you did not change the pressure. Repeat the stairs or bag step; if the pressure still does not move, treat it as sealed.
+
+A hard movement can be taken as a launch, which cancels the test. Lift the board gently.
 
 ## 11. Troubleshooting
 

@@ -1,3 +1,24 @@
+# AstroNav Nano Firmware v1.2.8
+
+Cleaner flight logs and a new barometer test. Updating does not erase your logs or settings. Flight decisions and the pyro work exactly as before.
+
+## Flight logs
+
+- **One row per sample, no more double rows.** Every state change (launch, burnout, apogee, landing) was written to the log twice, with the same time. Each 50 ms sample is now one row, and the `Samples` count in the summary matches the real number of samples.
+- **No more log flooding during a fault.** If a fault happened during a flight, the board added a row on every pass of its main loop, hundreds per second, until the log memory was full. It now logs the fault in the next 50 ms sample, just like any other state.
+- **Gyro columns cover the full sensor range.** The gyro measures up to ±4000 °/s, but the log cut values off at ±3276.7 °/s, so hard shocks such as the ejection were clipped. The log now stores the gyro in 0.2 °/s steps instead of 0.1, which covers the whole range. That step is about the sensor's own resolution, so no real detail is lost. The CSV columns and units are unchanged, so Mission Control reads the logs as before.
+
+## Serial
+
+- **New `BAROTEST` command** to check that the barometer sees the outside air. Send it in flight mode while the board is idle. For 60 seconds it prints the pressure, the temperature and the height change 5 times per second, then a summary with a verdict:
+  - `the sensor sees outside air`: good.
+  - `the pressure only followed the temperature: the sensor sees a SEALED volume`: the barometer cannot measure the flight. Check the vent hole on the sensor and the vent holes in your rocket.
+  - `no pressure change seen`: fine if the board lay still. Squeeze a bag around it or walk up a flight of stairs (about 0.35 hPa for 3 m) to see it respond.
+
+  It only reads: it never touches the pyro, the flight logic or the log, and it stops as soon as the board leaves idle.
+
+  Why: in a real flight the vent hole of the barometer was clogged. The board saw no climb, so it correctly blocked the pyro (`PYRO_BLOCKED_REASON=baro_no_climb`). This command is how the cause was found. Run it before a flight if your board flew through an ejection charge, because residue can clog the vent.
+
 # AstroNav Nano Firmware v1.2.7
 
 The board now tracks its full orientation in flight, and the gyro is filtered against vibration. Updating does not erase your logs or settings. Flight decisions and the pyro work exactly as before.

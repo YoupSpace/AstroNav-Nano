@@ -440,6 +440,7 @@ Global brightness is 40/255.
 | `FLIGHT` / `EXITUSB` / `ARM` | `UsbMode` | Detaches the drive, remounts, reloads `Settings.ini`, calibrates, goes to `Idle`. |
 | `PYROTEST` (twice within 5 s) | `Idle`, before launch | 1 s pyro pulse; does not latch the flight pyro. |
 | `GYROTEST` | `Idle`, before launch | For 10 s integrates the bias-corrected gyro (`updateGyroTest`) and prints the total angle per axis. A 90° turn must read about ±90. Read-only; cancelled when the board leaves `Idle`. |
+| `BAROTEST` | `Idle`, before launch | For 60 s prints pressure, temperature, height relative to the first reading and pressure / absolute temperature 5 times per second (`updateBaroTest`), then a summary and a verdict: outside air, sealed volume (pressure only follows temperature) or no change seen. Read-only; cancelled when the board leaves `Idle`. |
 
 ## Serial Output
 
