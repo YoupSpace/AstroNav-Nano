@@ -118,31 +118,35 @@ Mission log behavior
 - The naming pattern is Flight_00000001.csv, Flight_00000002.csv, and so on.
 - Each log begins with metadata comments starting with #.
 - The first non-comment row is the CSV header.
+- Columns are separated by semicolons. Find columns by their header name, not by position:
+  newer firmware adds columns at the end.
 - The current log format includes the following columns:
   - counter
   - ms
   - state
   - power
   - pyro
-  - ax_g
-  - ay_g
-  - az_g
-  - gx_dps
-  - gy_dps
-  - gz_dps
+  - ax_g, ay_g, az_g
+  - gx_dps, gy_dps, gz_dps (bias removed; 0.2 deg/s steps from v1.2.8, full +-4000 deg/s range)
   - temp_c
   - pressure_hpa
+  - battery_v
   - altitude_m
   - vertical_velocity_mps
-  - roll_deg
-  - pitch_deg
-  - yaw_deg (newer firmware only; turn about the board Z axis since launch, from the gyro)
+  - roll_deg, pitch_deg (from the accelerometer only; right only while the rocket is at rest)
+  - estimated_apogee_drop_m, actual_apogee_drop_m, apogee_drop_error_m
   - health_bits
+  - baro_rejected
+  - yaw_deg (v1.2.5 and newer; turn about the board Z axis since launch, from the gyro at 20 Hz)
+  - att_valid (v1.2.9 and newer; 1 when the 200 Hz gyro attitude below can be trusted)
+  - tilt_deg, tilt_dir_deg, spin_deg (v1.2.9 and newer; empty until the attitude is levelled)
+  - q_w, q_x, q_y, q_z (v1.2.9 and newer; attitude quaternion, board to world, world Z up)
 - The log is intended to be rich enough for post-flight analysis and debugging.
-- The current sample rate is approximately 10 samples per second and is designed to be responsive without overloading the system.
+- The sample rate is 20 samples per second. The attitude is tracked at 200 Hz; each row holds
+  its value at that sample.
 
-Log example header
-- counter,ms,state,power,pyro,ax_g,ay_g,az_g,gx_dps,gy_dps,gz_dps,temp_c,pressure_hpa,altitude_m,vertical_velocity_mps,roll_deg,pitch_deg,health_bits
+Log example header (v1.2.9)
+- counter;ms;state;power;pyro;ax_g;ay_g;az_g;gx_dps;gy_dps;gz_dps;temp_c;pressure_hpa;battery_v;altitude_m;vertical_velocity_mps;roll_deg;pitch_deg;estimated_apogee_drop_m;actual_apogee_drop_m;apogee_drop_error_m;health_bits;baro_rejected;yaw_deg;att_valid;tilt_deg;tilt_dir_deg;spin_deg;q_w;q_x;q_y;q_z
 
 Recommended PC parsing rules
 - Treat missing optional fields as unknown rather than as fatal errors.

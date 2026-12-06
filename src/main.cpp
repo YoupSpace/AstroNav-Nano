@@ -181,6 +181,7 @@ enum class LedProfile {
   Boot,          // white, breathing
   Calibrating,   // yellow, blinking
   Idle,          // green, breathing: ready for launch
+  IdleBaroWarn,  // yellow, breathing, every other breath in Idle: barometer vent suspect
   Usb,           // blue, breathing
   Boost,         // orange, solid
   Coast,         // purple, solid
@@ -434,9 +435,12 @@ uint32_t falseLaunchCount = 0;
 // warms up after power-on; a clogged vent (or a damaged sensor) makes the pressure follow the
 // temperature (about 3.7 hPa/K for trapped air, more for a damaged chip). Warning only: the
 // pyro is already blocked by the baro climb check when the barometer misses the flight.
-static constexpr float BARO_SEAL_MIN_TEMP_CHANGE_C = 0.5f;
-static constexpr float BARO_SEAL_MIN_HPA_PER_K = 2.0f;
-static constexpr uint8_t BARO_SEAL_CONFIRM_SAMPLES = 20;   // 1 s of samples in a row
+static constexpr float BARO_SEAL_MIN_TEMP_CHANGE_C = 1.0f;
+static constexpr float BARO_SEAL_MIN_HPA_PER_K = 2.5f;
+// 3 s in a row: breath or a gust on an open sensor gives short pressure and temperature bumps
+// that can pass the ratio for a moment. Checked on bench logs: an open sensor being squeezed
+// and breathed on never warned, a damaged one (about 6 hPa/K) warned within 10 s.
+static constexpr uint8_t BARO_SEAL_CONFIRM_SAMPLES = 60;
 bool baroSealRefSet = false;
 float baroSealRefHpa = 0.0f;
 float baroSealRefC = 0.0f;
@@ -2408,7 +2412,8 @@ void setLedProfile(LedProfile profile) {
     pulse = (millis() % 500UL) < 250UL ? 1.0f : 0.0f;
   } else if (profile == LedProfile::Landed) {
     pulse = (millis() % 400UL) < 200UL ? 1.0f : 0.0f;
-  } else if (profile == LedProfile::Boot || profile == LedProfile::Idle || profile == LedProfile::Usb) {
+  } else if (profile == LedProfile::Boot || profile == LedProfile::Idle || profile == LedProfile::IdleBaroWarn ||
+             profile == LedProfile::Usb) {
     uint32_t now = millis();
     float phase = static_cast<float>((now % 2000UL)) / 2000.0f;
     pulse = 0.10f + 0.90f * (0.5f + 0.5f * sinf(phase * 6.2831853f));
@@ -2427,6 +2432,9 @@ void setLedProfile(LedProfile profile) {
       break;
     case LedProfile::Idle:
       scaleAndSet(0, 255, 0);
+      break;
+    case LedProfile::IdleBaroWarn:
+      scaleAndSet(255, 255, 0);
       break;
     case LedProfile::Usb:
       scaleAndSet(0, 128, 255);
@@ -2477,8 +2485,9 @@ void updateStatusLed() {
       break;
     case FlightState::Idle:
     case FlightState::Armed:   // not used by the flight logic; shown like Idle
-      if (baroSealSuspected && ((millis() / 500) % 2) == 1) {
-        setLedProfile(LedProfile::Calibrating);   // green/yellow blink: barometer vent suspect
+      // Barometer vent suspect: every other 2 s breath is yellow instead of green.
+      if (baroSealSuspected && ((millis() / 2000) % 2) == 1) {
+        setLedProfile(LedProfile::IdleBaroWarn);
       } else {
         setLedProfile(LedProfile::Idle);
       }
