@@ -618,10 +618,10 @@ bool setFlightState(FlightState nextState) {
     return false;
   }
 
+  // No log row here: the sample tick logs one row per tick, with the new state. Every flight
+  // transition happens inside that tick, and a fault outside it is logged on the next tick,
+  // before the log is saved. A row here wrote each transition twice with the same time.
   flightState = nextState;
-  if (missionStarted) {
-    appendMissionSample();
-  }
   return true;
 }
 
