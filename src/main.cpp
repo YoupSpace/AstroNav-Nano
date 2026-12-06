@@ -189,15 +189,20 @@ enum class LedProfile {
   Fault          // red, fast blinking
 };
 
+// Log resolution of the gyro columns: 5 steps per deg/s = 0.2 deg/s.
+static constexpr float GYRO_LOG_STEPS_PER_DPS = 5.0f;
+
 struct FlightSample {
   uint32_t counter = 0;
   uint32_t ms = 0;
   int16_t axMg = 0;
   int16_t ayMg = 0;
   int16_t azMg = 0;
-  int16_t gxDps10 = 0;
-  int16_t gyDps10 = 0;
-  int16_t gzDps10 = 0;
+  // Gyro in steps of 1/GYRO_LOG_STEPS_PER_DPS deg/s (0.2): int16 then holds +-6553 deg/s,
+  // the full +-4000 deg/s sensor range.
+  int16_t gxLog = 0;
+  int16_t gyLog = 0;
+  int16_t gzLog = 0;
   int16_t tempCd10 = 0;
   uint16_t pressureHd10 = 0;
   int16_t batteryVoltageMv = 0;
@@ -1570,11 +1575,10 @@ void appendMissionSample() {
   sample.axMg = static_cast<int16_t>(lroundf(currentAx * 1000.0f));
   sample.ayMg = static_cast<int16_t>(lroundf(currentAy * 1000.0f));
   sample.azMg = static_cast<int16_t>(lroundf(currentAz * 1000.0f));
-  // The gyro range is +-4000 dps, more than int16 holds at 0.1 dps resolution: clamp
-  // (saturates at +-3276.7 dps in the log) instead of wrapping around.
-  sample.gxDps10 = static_cast<int16_t>(lroundf(clampFloat((currentGx - gyroBiasX) * 10.0f, -32768.0f, 32767.0f)));
-  sample.gyDps10 = static_cast<int16_t>(lroundf(clampFloat((currentGy - gyroBiasY) * 10.0f, -32768.0f, 32767.0f)));
-  sample.gzDps10 = static_cast<int16_t>(lroundf(clampFloat((currentGz - gyroBiasZ) * 10.0f, -32768.0f, 32767.0f)));
+  // 0.2 dps steps cover the full +-4000 dps gyro range; the clamp only guards against wrap-around.
+  sample.gxLog = static_cast<int16_t>(lroundf(clampFloat((currentGx - gyroBiasX) * GYRO_LOG_STEPS_PER_DPS, -32768.0f, 32767.0f)));
+  sample.gyLog = static_cast<int16_t>(lroundf(clampFloat((currentGy - gyroBiasY) * GYRO_LOG_STEPS_PER_DPS, -32768.0f, 32767.0f)));
+  sample.gzLog = static_cast<int16_t>(lroundf(clampFloat((currentGz - gyroBiasZ) * GYRO_LOG_STEPS_PER_DPS, -32768.0f, 32767.0f)));
   sample.tempCd10 = static_cast<int16_t>(lroundf(currentTemperature * 10.0f));
   sample.pressureHd10 = static_cast<uint16_t>(lroundf(clampFloat(currentPressure * 10.0f, 0.0f, 65535.0f)));
   sample.batteryVoltageMv = static_cast<int16_t>(lroundf(clampFloat(currentVinVoltage * 1000.0f, -32768.0f, 32767.0f)));
@@ -2046,7 +2050,7 @@ size_t writeLogRow(File &logFile, const FlightSample &sample, float peakSoFarM) 
     powerModeText(powerMode),
     static_cast<unsigned>(sample.pyro),
     sample.axMg / 1000.0f, sample.ayMg / 1000.0f, sample.azMg / 1000.0f,
-    sample.gxDps10 / 10.0f, sample.gyDps10 / 10.0f, sample.gzDps10 / 10.0f,
+    sample.gxLog / GYRO_LOG_STEPS_PER_DPS, sample.gyLog / GYRO_LOG_STEPS_PER_DPS, sample.gzLog / GYRO_LOG_STEPS_PER_DPS,
     sample.tempCd10 / 10.0f,
     sample.pressureHd10 / 10.0f,
     sample.batteryVoltageMv / 1000.0f,

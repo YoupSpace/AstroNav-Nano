@@ -183,7 +183,7 @@ The IMU raw values are converted using fixed scale factors:
 - Accelerometer: 1024 counts per g (`ACCEL_CONFIG0 = 0x06`: full scale ±32 g)
 - Gyroscope: 8.2 counts per deg/s (`GYRO_CONFIG0 = 0x06`: full scale ±4000 deg/s)
 
-These numbers are used after reading raw 16-bit sensor data. Both registers use full-scale select code 0, the largest range. Until v1.2.1 the gyro was divided by 16.4 (the ±2000 deg/s factor), so gyro values were half the real rate. The flight log stores the gyro in 0.1 deg/s steps in 16 bits, so logged rates saturate at ±3276.7 deg/s. The TestTools project still uses 16.4.
+These numbers are used after reading raw 16-bit sensor data. Both registers use full-scale select code 0, the largest range. Until v1.2.1 the gyro was divided by 16.4 (the ±2000 deg/s factor), so gyro values were half the real rate. The flight log stores the gyro in 0.2 deg/s steps in 16 bits, so the log covers the full ±4000 deg/s range (until v1.2.7 it used 0.1 deg/s steps and saturated at ±3276.7 deg/s). The TestTools project still uses 16.4.
 
 ### ADC conversion
 
