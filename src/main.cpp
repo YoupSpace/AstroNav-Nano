@@ -290,6 +290,23 @@ uint32_t gyroTestLastSampleMs = 0;
 float gyroTestAngleX = 0.0f;
 float gyroTestAngleY = 0.0f;
 float gyroTestAngleZ = 0.0f;
+// BAROTEST (debug, read-only): prints the barometer 5 times per second for 60 s in Idle.
+static constexpr uint32_t BARO_TEST_DURATION_MS = 60000;
+static constexpr uint32_t BARO_TEST_PRINT_MS = 200;
+// Below this pressure change the test saw no real change (sensor noise and 0.01 hPa steps).
+static constexpr float BARO_TEST_MIN_CHANGE_HPA = 0.3f;
+bool baroTestActive = false;
+uint32_t baroTestStartMs = 0;
+uint32_t baroTestLastPrintMs = 0;
+uint32_t baroTestSamples = 0;
+uint32_t baroTestReadFails = 0;
+float baroTestRefHpa = 0.0f;
+float baroTestMinHpa = 0.0f;
+float baroTestMaxHpa = 0.0f;
+float baroTestMinC = 0.0f;
+float baroTestMaxC = 0.0f;
+float baroTestMinPt = 0.0f;
+float baroTestMaxPt = 0.0f;
 
 float currentVinVoltage = 0.0f;
 float currentAx = 0.0f;
@@ -1803,6 +1820,66 @@ void updateGyroTest(bool imuSampleOk, uint32_t now) {
   }
 }
 
+// Debug only, read-only: never touches the pyro, the flight logic or the log. Shows whether the
+// barometer sees outside air. p_over_t is pressure / absolute temperature: in a sealed volume
+// it stays constant while the pressure follows the temperature only.
+void updateBaroTest(bool baroOk, uint32_t now) {
+  if (!baroTestActive) {
+    return;
+  }
+  if (flightState != FlightState::Idle || missionStarted) {
+    baroTestActive = false;
+    Serial.printf("[BAROTEST] Cancelled: board left idle (state=%s).\n", stateText(flightState));
+    return;
+  }
+  if (!baroOk || currentPressure <= 0.0f) {
+    baroTestReadFails++;
+  } else {
+    float pt = currentPressure / (currentTemperature + 273.15f);
+    if (baroTestSamples == 0) {
+      baroTestRefHpa = currentPressure;
+      baroTestMinHpa = baroTestMaxHpa = currentPressure;
+      baroTestMinC = baroTestMaxC = currentTemperature;
+      baroTestMinPt = baroTestMaxPt = pt;
+    }
+    baroTestSamples++;
+    baroTestMinHpa = fminf(baroTestMinHpa, currentPressure);
+    baroTestMaxHpa = fmaxf(baroTestMaxHpa, currentPressure);
+    baroTestMinC = fminf(baroTestMinC, currentTemperature);
+    baroTestMaxC = fmaxf(baroTestMaxC, currentTemperature);
+    baroTestMinPt = fminf(baroTestMinPt, pt);
+    baroTestMaxPt = fmaxf(baroTestMaxPt, pt);
+    // Signed: the command can start the test after loop() captured `now`.
+    if (static_cast<int32_t>(now - baroTestLastPrintMs) >= static_cast<int32_t>(BARO_TEST_PRINT_MS)) {
+      baroTestLastPrintMs = now;
+      float altM = 44330.0f * (1.0f - powf(currentPressure / baroTestRefHpa, 0.190294957f));
+      Serial.printf("[BAROTEST] t=%.1f p_hpa=%.2f t_c=%.2f alt_m=%+.2f p_over_t=%.4f\n",
+                    static_cast<float>(static_cast<int32_t>(now - baroTestStartMs)) / 1000.0f,
+                    currentPressure, currentTemperature, altM, pt);
+    }
+  }
+  if (static_cast<int32_t>(now - baroTestStartMs) < static_cast<int32_t>(BARO_TEST_DURATION_MS)) {
+    return;
+  }
+  baroTestActive = false;
+  float pChange = baroTestMaxHpa - baroTestMinHpa;
+  // Pressure change that the temperature cannot explain (p_over_t spread, back in hPa).
+  float ptChangeHpa = (baroTestMaxPt - baroTestMinPt) * (0.5f * (baroTestMinC + baroTestMaxC) + 273.15f);
+  Serial.printf("[BAROTEST] Result: samples=%lu read_fails=%lu p_min=%.2f p_max=%.2f change_hpa=%.2f "
+                "t_change_c=%.2f change_not_from_temp_hpa=%.2f\n",
+                static_cast<unsigned long>(baroTestSamples), static_cast<unsigned long>(baroTestReadFails),
+                baroTestMinHpa, baroTestMaxHpa, pChange, baroTestMaxC - baroTestMinC, ptChangeHpa);
+  if (baroTestSamples == 0) {
+    Serial.println("[BAROTEST] Verdict: no barometer readings.");
+  } else if (pChange < BARO_TEST_MIN_CHANGE_HPA) {
+    Serial.println("[BAROTEST] Verdict: no pressure change seen. Fine if the board lay still; if you squeezed a bag around it or climbed stairs, the sensor does NOT see outside air.");
+  } else if (ptChangeHpa < 0.2f * pChange) {
+    Serial.println("[BAROTEST] Verdict: the pressure only followed the temperature: the sensor sees a SEALED volume.");
+  } else {
+    Serial.println("[BAROTEST] Verdict: the pressure changed independently of the temperature: the sensor sees outside air.");
+  }
+}
+
 void handleSerialCommand(const char *command) {
   if (!command || !command[0]) {
     return;
@@ -1867,6 +1944,20 @@ void handleSerialCommand(const char *command) {
     gyroTestEndMs = gyroTestLastSampleMs + GYRO_TEST_DURATION_MS;
     gyroTestActive = true;
     Serial.println("[GYROTEST] Started: within 10 s, slowly turn the board flat on the table by exactly 90 deg (against a straight edge) and hold it still.");
+    return;
+  }
+
+  if (strcmp(upperCommand, "BAROTEST") == 0) {
+    if (flightState != FlightState::Idle || missionStarted) {
+      Serial.printf("[BAROTEST] Blocked: only allowed in idle in flight mode (state=%s).\n", stateText(flightState));
+      return;
+    }
+    baroTestSamples = 0;
+    baroTestReadFails = 0;
+    baroTestStartMs = millis();
+    baroTestLastPrintMs = baroTestStartMs - BARO_TEST_PRINT_MS;
+    baroTestActive = true;
+    Serial.println("[BAROTEST] Started: 60 s, 5 lines per second. alt_m is relative to the first reading.");
     return;
   }
 
@@ -3230,6 +3321,7 @@ void loop() {
       updateFlightStateFromSamples();
     }
     updateGyroTest(imuSampleOk, now);
+    updateBaroTest(baroSampleFresh, now);
     updateYaw(imuSampleOk, now);
 
     if (missionStarted || flightState == FlightState::Idle) {
