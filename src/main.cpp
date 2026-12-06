@@ -436,11 +436,16 @@ uint32_t falseLaunchCount = 0;
 // temperature (about 3.7 hPa/K for trapped air, more for a damaged chip). Warning only: the
 // pyro is already blocked by the baro climb check when the barometer misses the flight.
 static constexpr float BARO_SEAL_MIN_TEMP_CHANGE_C = 1.0f;
+static constexpr uint8_t BARO_BEGIN_ATTEMPTS = 3;   // boot: tries of baro.beginSPI() before the barometer counts as failed
 static constexpr float BARO_SEAL_MIN_HPA_PER_K = 2.5f;
 // 3 s in a row: breath or a gust on an open sensor gives short pressure and temperature bumps
 // that can pass the ratio for a moment. Checked on bench logs: an open sensor being squeezed
 // and breathed on never warned, a damaged one (about 6 hPa/K) warned within 10 s.
 static constexpr uint8_t BARO_SEAL_CONFIRM_SAMPLES = 60;
+// Carrying the rocket to the pad changes the pressure by height, not by temperature (25 m is
+// about 3 hPa). Any movement starts the comparison again from where the board comes to rest.
+static constexpr float BARO_SEAL_MOVE_ACCEL_G = 0.15f;
+static constexpr float BARO_SEAL_MOVE_GYRO_DPS = 30.0f;
 bool baroSealRefSet = false;
 float baroSealRefHpa = 0.0f;
 float baroSealRefC = 0.0f;
@@ -1863,10 +1868,17 @@ void updateGyroTest(bool imuSampleOk, uint32_t now) {
 }
 
 // Runs every sample tick. On the pad only (Idle, before launch): compares pressure and
-// temperature with the first reading and latches baroSealSuspected for this power-on when the
+// temperature with the first reading since the board last lay still and latches baroSealSuspected for this power-on when the
 // pressure follows the temperature. Read-only for the flight logic and the pyro.
 void updateBaroSealCheck(bool baroOk) {
   if (flightState != FlightState::Idle || missionStarted || !baroOk || currentPressure <= 0.0f) {
+    return;
+  }
+  float accelOffG = fabsf(sqrtf((currentAx * currentAx) + (currentAy * currentAy) + (currentAz * currentAz)) - 1.0f);
+  float gyroMaxDps = fmaxf(fabsf(currentGx), fmaxf(fabsf(currentGy), fabsf(currentGz)));
+  if (accelOffG > BARO_SEAL_MOVE_ACCEL_G || gyroMaxDps > BARO_SEAL_MOVE_GYRO_DPS) {
+    baroSealRefSet = false;   // moved: height may change; compare again once it lies still
+    baroSealConfirmCount = 0;
     return;
   }
   if (!baroSealRefSet) {
@@ -3254,8 +3266,18 @@ void setup() {
 
   Serial.println("[BOOT] stage=baro_begin");
   // begin() resets the chip and sets normal mode with pressure on; if it fails the sensor may
-  // still answer reads, but not in the mode the flight logic expects.
-  int8_t baroBeginResult = baro.beginSPI(PIN_CS_BMP, 250000);
+  // still answer reads, but not in the mode the flight logic expects. A few tries: right after
+  // power-on the chip can report its NVM not ready yet, and one SPI glitch must not ground the board.
+  int8_t baroBeginResult = BMP5_E_NULL_PTR;
+  for (uint8_t attempt = 1; attempt <= BARO_BEGIN_ATTEMPTS; attempt++) {
+    baroBeginResult = baro.beginSPI(PIN_CS_BMP, 250000);
+    if (baroBeginResult == BMP5_OK) {
+      break;
+    }
+    Serial.printf("[BOOT] baro begin attempt %u failed rc=%d\n", static_cast<unsigned>(attempt),
+                  static_cast<int>(baroBeginResult));
+    delay(20);
+  }
   delay(30);
   bool baroReadOk = readBaroSample(currentTemperature, currentPressure);
   boardHealth.baroOk = (baroBeginResult == BMP5_OK) && baroReadOk;

@@ -293,7 +293,7 @@ From firmware v1.2.9 the board also checks the barometer by itself while it wait
 - breathes alternately green and yellow instead of only green,
 - writes `BARO_SEALED=YES` in the next flight log (otherwise `BARO_SEALED=NO`).
 
-It does not block the launch or change any flight decision: if the barometer really misses the flight, the pyro is already blocked by the climb check (`PYRO_BLOCKED_REASON=baro_no_climb`). Treat the warning as "do not fly yet": run `BAROTEST` and clean the vent hole. The warning stays until the board is powered off. If the board did not warm up by 1 °C (for example because it was already warm), the check stays silent, so it does not replace `BAROTEST`.
+It does not block the launch or change any flight decision: if the barometer really misses the flight, the pyro is already blocked by the climb check (`PYRO_BLOCKED_REASON=baro_no_climb`). Treat the warning as "do not fly yet": run `BAROTEST` and clean the vent hole. The warning stays until the board is powered off. If the board did not warm up by 1 °C (for example because it was already warm), the check stays silent, so it does not replace `BAROTEST`. Moving the board (carrying the rocket to the pad, putting it on the rod) starts the comparison again from where it comes to rest, because a change in height also changes the pressure; the check then needs another 1 °C of warming.
 
 ## 11. Troubleshooting
 
