@@ -417,6 +417,19 @@ uint8_t apogeeFallbackConfirmCount = 0;
 uint8_t landingConfirmCount = 0;
 uint32_t flightCountBeforeLaunch = 0;
 uint32_t falseLaunchCount = 0;
+// Sealed-barometer check on the pad. An open sensor barely changes pressure when the board
+// warms up after power-on; a clogged vent (or a damaged sensor) makes the pressure follow the
+// temperature (about 3.7 hPa/K for trapped air, more for a damaged chip). Warning only: the
+// pyro is already blocked by the baro climb check when the barometer misses the flight.
+static constexpr float BARO_SEAL_MIN_TEMP_CHANGE_C = 0.5f;
+static constexpr float BARO_SEAL_MIN_HPA_PER_K = 2.0f;
+static constexpr uint8_t BARO_SEAL_CONFIRM_SAMPLES = 20;   // 1 s of samples in a row
+bool baroSealRefSet = false;
+float baroSealRefHpa = 0.0f;
+float baroSealRefC = 0.0f;
+uint8_t baroSealConfirmCount = 0;
+bool baroSealSuspected = false;
+float baroSealHpaPerK = 0.0f;
 uint8_t apogeePeakHoldCount = 0;
 uint32_t apogeePeakHoldStartMs = 0;
 uint8_t imuFailureCount = 0;
@@ -1456,7 +1469,10 @@ void startMissionLog() {
   snprintf(missionLogPath, sizeof(missionLogPath), "/logs/Flight_%08lu.csv", static_cast<unsigned long>(currentFlightNumber));
   deviceProfile.flightCount = currentFlightNumber;
   assets.TotalFlights = static_cast<uint16_t>(deviceProfile.flightCount > UINT16_MAX ? UINT16_MAX : deviceProfile.flightCount);
-  Serial.printf("[LOG] Starting mission file: %s\n", missionLogPath);
+  // Nothing is written yet: the file is created in Descent or after landing, never for a
+  // false launch.
+  Serial.printf("[LOG] Flight %lu started, saved as %s after landing\n",
+                static_cast<unsigned long>(currentFlightNumber), missionLogPath);
   missionLogCount = 0;
   logCounter = 0;
   for (uint8_t index = 0; index < prelaunchSampleCount; index++) {
@@ -1824,6 +1840,42 @@ void updateGyroTest(bool imuSampleOk, uint32_t now) {
   }
 }
 
+// Runs every sample tick. On the pad only (Idle, before launch): compares pressure and
+// temperature with the first reading and latches baroSealSuspected for this power-on when the
+// pressure follows the temperature. Read-only for the flight logic and the pyro.
+void updateBaroSealCheck(bool baroOk) {
+  if (flightState != FlightState::Idle || missionStarted || !baroOk || currentPressure <= 0.0f) {
+    return;
+  }
+  if (!baroSealRefSet) {
+    baroSealRefHpa = currentPressure;
+    baroSealRefC = currentTemperature;
+    baroSealRefSet = true;
+    return;
+  }
+  float tempChangeC = currentTemperature - baroSealRefC;
+  if (fabsf(tempChangeC) < BARO_SEAL_MIN_TEMP_CHANGE_C) {
+    baroSealConfirmCount = 0;
+    return;
+  }
+  float hpaPerK = (currentPressure - baroSealRefHpa) / tempChangeC;
+  if (hpaPerK < BARO_SEAL_MIN_HPA_PER_K) {
+    baroSealConfirmCount = 0;
+    return;
+  }
+  if (baroSealConfirmCount < BARO_SEAL_CONFIRM_SAMPLES) {
+    baroSealConfirmCount++;
+    return;
+  }
+  if (!baroSealSuspected) {
+    baroSealSuspected = true;
+    baroSealHpaPerK = hpaPerK;
+    boardHealth.warning = true;
+    Serial.printf("[BARO] WARNING: pressure follows temperature (%.1f hPa/K over %.1f C): the barometer "
+                  "vent may be blocked. Run BAROTEST before flying.\n", hpaPerK, tempChangeC);
+  }
+}
+
 // Debug only, read-only: never touches the pyro, the flight logic or the log. Shows whether the
 // barometer sees outside air. p_over_t is pressure / absolute temperature: in a sealed volume
 // it stays constant while the pressure follows the temperature only.
@@ -2120,6 +2172,11 @@ void writeLogSummaryLines(File &logFile, const char *prefix, const MissionLogSum
   logFile.printf("# %sATTITUDE=%s\n", prefix, attitudeValid ? "valid" : attitudeInvalidReason);
   logFile.printf("# %sLANDING_TRIGGER=%s\n", prefix, landingTrigger);
   logFile.printf("# %sBARO_REJECTED_SAMPLES=%lu\n", prefix, static_cast<unsigned long>(baroRejectedSamples));
+  if (baroSealSuspected) {
+    logFile.printf("# %sBARO_SEALED=YES (%.1f hPa/K on the pad)\n", prefix, baroSealHpaPerK);
+  } else {
+    logFile.printf("# %sBARO_SEALED=NO\n", prefix);
+  }
   logFile.printf("# %sPYRO_AT_APOGEE_ENABLED=%s\n", prefix, pyroFireAtApogeeAllowed ? "TRUE" : "FALSE");
   logFile.printf("# %sRAM_DROPPED_SAMPLES=%lu\n", prefix, static_cast<unsigned long>(missionLogRamDropped));
 }
@@ -2350,7 +2407,11 @@ void updateStatusLed() {
       break;
     case FlightState::Idle:
     case FlightState::Armed:   // not used by the flight logic; shown like Idle
-      setLedProfile(LedProfile::Idle);
+      if (baroSealSuspected && ((millis() / 500) % 2) == 1) {
+        setLedProfile(LedProfile::Calibrating);   // green/yellow blink: barometer vent suspect
+      } else {
+        setLedProfile(LedProfile::Idle);
+      }
       break;
     case FlightState::UsbMode:
       setLedProfile(LedProfile::Usb);
@@ -3112,10 +3173,14 @@ void setup() {
   }
 
   Serial.println("[BOOT] stage=baro_begin");
-  baro.beginSPI(PIN_CS_BMP, 250000);
+  // begin() resets the chip and sets normal mode with pressure on; if it fails the sensor may
+  // still answer reads, but not in the mode the flight logic expects.
+  int8_t baroBeginResult = baro.beginSPI(PIN_CS_BMP, 250000);
   delay(30);
-  boardHealth.baroOk = readBaroSample(currentTemperature, currentPressure);
-  Serial.printf("[BOOT] stage=baro_complete ok=%s\n", boolText(boardHealth.baroOk));
+  bool baroReadOk = readBaroSample(currentTemperature, currentPressure);
+  boardHealth.baroOk = (baroBeginResult == BMP5_OK) && baroReadOk;
+  Serial.printf("[BOOT] stage=baro_complete ok=%s begin_rc=%d read=%s\n", boolText(boardHealth.baroOk),
+                static_cast<int>(baroBeginResult), boolText(baroReadOk));
 
   Serial.println("[BOOT] stage=imu_begin");
   bool imuBootOk = configureImu();
@@ -3326,6 +3391,7 @@ void loop() {
     }
     updateGyroTest(imuSampleOk, now);
     updateBaroTest(baroSampleFresh, now);
+    updateBaroSealCheck(baroSampleFresh);
     updateYaw(imuSampleOk, now);
 
     if (missionStarted || flightState == FlightState::Idle) {
