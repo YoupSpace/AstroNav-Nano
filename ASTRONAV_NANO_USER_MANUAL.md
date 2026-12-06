@@ -235,6 +235,18 @@ Do not modify the original log. Work on a copy for analysis.
 
 The log includes a sample counter and time in milliseconds, power mode, flight state, pyro flag, sensor values, derived altitude and velocity, orientation, and health bits. Orientation comes in three columns. `roll_deg` and `pitch_deg` come from the accelerometer: `pitch_deg` is the angle of the rocket body above the horizon (90 is straight up), and both are only reliable while the rocket is still, on the pad or after landing. `yaw_deg` (the last column) is the turn about the board Z axis since launch, added up from the gyro at each sample. The accelerometer cannot measure yaw, so it starts at 0 at launch, stays 0 in the samples before launch, and drifts a few degrees over a flight. Logs from firmware v1.2.4 and older have no `yaw_deg` column.
 
+From firmware v1.2.9 the log also has the 3D orientation from the gyro, tracked 200 times per second. Unlike `roll_deg` and `pitch_deg` it stays right during the whole flight. Eight columns follow `yaw_deg`:
+
+| Column | Meaning |
+| --- | --- |
+| `att_valid` | 1 when the orientation can be trusted. 0 before the board has levelled itself on the pad, and for the rest of a flight once the gyro went past its range (for example in the ejection shock). |
+| `tilt_deg` | Angle of the rocket from vertical: 0 is straight up, 90 is horizontal, 180 is straight down. |
+| `tilt_dir_deg` | Which way the rocket leans, 0 to 360°, relative to how it stood on the pad. It is not a compass direction. |
+| `spin_deg` | Turn about the rocket's long axis since launch, -180 to 180° (it wraps around every full turn). |
+| `q_w`, `q_x`, `q_y`, `q_z` | The complete orientation as a quaternion (board to world, world Z up). AstroNav Mission Control uses it for the 3D replay. |
+
+Before the board has levelled itself after startup, the columns after `att_valid` are empty.
+
 Compare the recorded state transitions with independent mission data and note any warning or fault condition before drawing conclusions.
 
 ## 10. Optional pro features and test controls

@@ -145,7 +145,7 @@ static constexpr uint16_t FLIGHT_LOG_CAPACITY = 6144;
 // Long flights: start moving the oldest samples to flash at 75% full, 20 rows per sample tick.
 static constexpr uint16_t LOG_STREAM_START_SAMPLES = (FLIGHT_LOG_CAPACITY / 4) * 3;
 static constexpr uint16_t LOG_STREAM_BATCH_SAMPLES = 20;
-static constexpr size_t LOG_ROW_MAX_BYTES = 256;
+static constexpr size_t LOG_ROW_MAX_BYTES = 320;   // one CSV row, attitude columns included
 static constexpr uint64_t LOG_STORAGE_RESERVE_BYTES = 16384;   // keeps room to rewrite Settings.ini
 static constexpr uint8_t LOG_MAX_OPEN_ATTEMPTS = 3;
 static constexpr uint8_t PRELAUNCH_SAMPLE_CAPACITY = 20;
@@ -212,15 +212,26 @@ struct FlightSample {
   // The apogee-drop CSV columns are derived from these when the log is written.
   int32_t altitudeCm = 0;
   int32_t velocityCms = 0;
-  int16_t rollD10 = 0;
-  int16_t pitchD10 = 0;
+  // Attitude from the 200 Hz gyro tracker at this sample: unit quaternion (board to world,
+  // w x y z) in steps of 1/ATTITUDE_LOG_Q_SCALE. The roll_deg/pitch_deg columns (accelerometer
+  // only) are derived from ax/ay/az when the log is written, so they need no space here.
+  int16_t qw = 0;
+  int16_t qx = 0;
+  int16_t qy = 0;
+  int16_t qz = 0;
   uint8_t healthBits = 0;
   uint8_t state = 0;
-  uint8_t pyro = 0;
-  uint8_t baroRejected = 0;
+  uint8_t flags = 0;   // SAMPLE_FLAG_* bits
 };
 // The RAM log holds FLIGHT_LOG_CAPACITY of these: a bigger sample costs about 6 KB per byte.
-static_assert(sizeof(FlightSample) == 44, "FlightSample grew; check the RAM log size");
+static_assert(sizeof(FlightSample) == 48, "FlightSample grew; check the RAM log size");
+
+static constexpr uint8_t SAMPLE_FLAG_PYRO = 0x01;           // pyro latched
+static constexpr uint8_t SAMPLE_FLAG_BARO_REJECTED = 0x02;  // baro sample rejected as a spike
+static constexpr uint8_t SAMPLE_FLAG_ATT_VALID = 0x04;      // attitude trustworthy
+static constexpr uint8_t SAMPLE_FLAG_ATT_LEVELLED = 0x08;   // attitude set from gravity at least once
+static constexpr uint8_t SAMPLE_FLAG_ATT_UP_NEG = 0x10;     // board X pointed down on the pad
+static constexpr float ATTITUDE_LOG_Q_SCALE = 32767.0f;
 
 struct FlightSettings {
   float estimatedHeightM = 120.0f;
@@ -374,6 +385,8 @@ static constexpr float ATTITUDE_BIAS_FILTER_ALPHA = 0.0025f;  // ~2 s time const
 // trusted after this much still time with the refined bias (2 s).
 static constexpr uint16_t ATTITUDE_BIAS_MIN_REST_TICKS = 400;
 Attitude attitude;
+// Attitude at the moment of launch: spin_deg in the log is the turn about the long axis since then.
+Attitude launchAttitude;
 bool attitudeValid = false;
 const char *attitudeInvalidReason = "not_levelled";
 uint32_t attitudeLastUs = 0;
@@ -1584,13 +1597,18 @@ void appendMissionSample() {
   sample.batteryVoltageMv = static_cast<int16_t>(lroundf(clampFloat(currentVinVoltage * 1000.0f, -32768.0f, 32767.0f)));
   sample.altitudeCm = static_cast<int32_t>(lroundf(clampFloat(currentAltitude * 100.0f, -2.0e9f, 2.0e9f)));
   sample.velocityCms = static_cast<int32_t>(lroundf(clampFloat(currentVerticalVelocity * 100.0f, -2.0e9f, 2.0e9f)));
-  sample.rollD10 = static_cast<int16_t>(lroundf(clampFloat(currentRollDeg * 10.0f, -32768.0f, 32767.0f)));
-  sample.pitchD10 = static_cast<int16_t>(lroundf(clampFloat(currentPitchDeg * 10.0f, -32768.0f, 32767.0f)));
+  sample.qw = static_cast<int16_t>(lroundf(clampFloat(attitude.w * ATTITUDE_LOG_Q_SCALE, -32767.0f, 32767.0f)));
+  sample.qx = static_cast<int16_t>(lroundf(clampFloat(attitude.x * ATTITUDE_LOG_Q_SCALE, -32767.0f, 32767.0f)));
+  sample.qy = static_cast<int16_t>(lroundf(clampFloat(attitude.y * ATTITUDE_LOG_Q_SCALE, -32767.0f, 32767.0f)));
+  sample.qz = static_cast<int16_t>(lroundf(clampFloat(attitude.z * ATTITUDE_LOG_Q_SCALE, -32767.0f, 32767.0f)));
   sample.yawD10 = static_cast<int16_t>(lroundf(clampFloat(currentYawDeg * 10.0f, -32768.0f, 32767.0f)));
   sample.healthBits = healthBits();
   sample.state = static_cast<uint8_t>(flightState);
-  sample.pyro = pyroLatched ? 1u : 0u;
-  sample.baroRejected = baroSampleRejected ? 1u : 0u;
+  sample.flags = static_cast<uint8_t>((pyroLatched ? SAMPLE_FLAG_PYRO : 0u) |
+                                      (baroSampleRejected ? SAMPLE_FLAG_BARO_REJECTED : 0u) |
+                                      ((attitudeValid && attitude.levelled) ? SAMPLE_FLAG_ATT_VALID : 0u) |
+                                      (attitude.levelled ? SAMPLE_FLAG_ATT_LEVELLED : 0u) |
+                                      ((attitude.upSign < 0.0f) ? SAMPLE_FLAG_ATT_UP_NEG : 0u));
 }
 
 void ensureLogsDirectory() {
@@ -2036,33 +2054,85 @@ void accumulateLogSummary(MissionLogSummary &summary, const FlightSample &sample
   summary.lastAltitudeM = altitudeM;
 }
 
-// Writes one CSV row (same columns and formatting as before). Returns the bytes written,
-// 0 when the filesystem refused the write.
+// Attitude columns of one row: att_valid;tilt_deg;tilt_dir_deg;spin_deg;q_w;q_x;q_y;q_z.
+// Before the attitude was ever set from gravity, everything after att_valid is left empty.
+// tilt_deg: angle of the rocket's long axis (board X, the way it pointed up on the pad) from
+// vertical. tilt_dir_deg: which way it leans, 0-360, in the pad frame (not a compass).
+// spin_deg: turn about the long axis since launch, -180..180 (wraps every turn).
+int formatAttitudeColumns(char *out, size_t size, const FlightSample &sample) {
+  bool valid = (sample.flags & SAMPLE_FLAG_ATT_VALID) != 0;
+  if ((sample.flags & SAMPLE_FLAG_ATT_LEVELLED) == 0) {
+    return snprintf(out, size, "%u;;;;;;;", valid ? 1u : 0u);
+  }
+  float w = sample.qw / ATTITUDE_LOG_Q_SCALE;
+  float x = sample.qx / ATTITUDE_LOG_Q_SCALE;
+  float y = sample.qy / ATTITUDE_LOG_Q_SCALE;
+  float z = sample.qz / ATTITUDE_LOG_Q_SCALE;
+  float n = sqrtf((w * w) + (x * x) + (y * y) + (z * z));
+  if (n > 1e-6f) {
+    w /= n;
+    x /= n;
+    y /= n;
+    z /= n;
+  }
+  float upSign = (sample.flags & SAMPLE_FLAG_ATT_UP_NEG) ? -1.0f : 1.0f;
+  // Nose direction in the world frame: board X rotated by q (first matrix column), times upSign.
+  float noseX = upSign * (1.0f - 2.0f * ((y * y) + (z * z)));
+  float noseY = upSign * (2.0f * ((x * y) + (w * z)));
+  float noseZ = upSign * (2.0f * ((x * z) - (w * y)));
+  float tiltDeg = acosf(clampFloat(noseZ, -1.0f, 1.0f)) * 57.2957795f;
+  float tiltDirDeg = atan2f(noseY, noseX) * 57.2957795f;
+  if (tiltDirDeg < 0.0f) {
+    tiltDirDeg += 360.0f;
+  }
+  // Spin: twist about board X of the rotation since launch, r = conj(launch) * q. Only its
+  // w and x parts are needed. Relative to launch, so a rocket leaning on the rod starts at 0.
+  const Attitude &l = launchAttitude;
+  float rw = (l.w * w) + (l.x * x) + (l.y * y) + (l.z * z);
+  float rx = (l.w * x) - (l.x * w) - (l.y * z) + (l.z * y);
+  float spinDeg = upSign * 2.0f * atan2f(rx, rw) * 57.2957795f;
+  spinDeg = fmodf(spinDeg + 540.0f, 360.0f) - 180.0f;   // -180..180
+  return snprintf(out, size, "%u;%.1f;%.1f;%.1f;%.4f;%.4f;%.4f;%.4f", valid ? 1u : 0u, tiltDeg, tiltDirDeg,
+                  spinDeg, w, x, y, z);
+}
+
+// Writes one CSV row. Returns the bytes written, 0 when the filesystem refused the write.
 size_t writeLogRow(File &logFile, const FlightSample &sample, float peakSoFarM) {
   float altitudeM = sample.altitudeCm / 100.0f;
   float actualApogeeDropM = fmaxf(0.0f, peakSoFarM - altitudeM);
+  // Accelerometer-only roll and pitch: right only while the rocket is at rest.
+  float axG = sample.axMg / 1000.0f;
+  float ayG = sample.ayMg / 1000.0f;
+  float azG = sample.azMg / 1000.0f;
+  float accelRollDeg = atan2f(ayG, azG) * 57.2957795f;
+  float accelPitchDeg = atan2f(-axG, sqrtf((ayG * ayG) + (azG * azG))) * 57.2957795f;
+  char attitudeColumns[96];
+  if (formatAttitudeColumns(attitudeColumns, sizeof(attitudeColumns), sample) >= static_cast<int>(sizeof(attitudeColumns))) {
+    attitudeColumns[0] = '\0';
+  }
   char row[LOG_ROW_MAX_BYTES];
   int length = snprintf(row, sizeof(row),
-    "%lu;%lu;%s;%s;%u;%.3f;%.3f;%.3f;%.2f;%.2f;%.2f;%.1f;%.2f;%.2f;%.2f;%.2f;%.1f;%.1f;%.2f;%.2f;%.2f;%u;%u;%.1f\n",
+    "%lu;%lu;%s;%s;%u;%.3f;%.3f;%.3f;%.2f;%.2f;%.2f;%.1f;%.2f;%.2f;%.2f;%.2f;%.1f;%.1f;%.2f;%.2f;%.2f;%u;%u;%.1f;%s\n",
     static_cast<unsigned long>(sample.counter),
     static_cast<unsigned long>(sample.ms),
     stateText(static_cast<FlightState>(sample.state)),
     powerModeText(powerMode),
-    static_cast<unsigned>(sample.pyro),
-    sample.axMg / 1000.0f, sample.ayMg / 1000.0f, sample.azMg / 1000.0f,
+    (sample.flags & SAMPLE_FLAG_PYRO) ? 1u : 0u,
+    axG, ayG, azG,
     sample.gxLog / GYRO_LOG_STEPS_PER_DPS, sample.gyLog / GYRO_LOG_STEPS_PER_DPS, sample.gzLog / GYRO_LOG_STEPS_PER_DPS,
     sample.tempCd10 / 10.0f,
     sample.pressureHd10 / 10.0f,
     sample.batteryVoltageMv / 1000.0f,
     altitudeM,
     sample.velocityCms / 100.0f,
-    sample.rollD10 / 10.0f, sample.pitchD10 / 10.0f,
+    accelRollDeg, accelPitchDeg,
     flightApogeeDropM,
     actualApogeeDropM,
     actualApogeeDropM - flightApogeeDropM,
     static_cast<unsigned>(sample.healthBits),
-    static_cast<unsigned>(sample.baroRejected),
-    sample.yawD10 / 10.0f);
+    (sample.flags & SAMPLE_FLAG_BARO_REJECTED) ? 1u : 0u,
+    sample.yawD10 / 10.0f,
+    attitudeColumns);
   if (length <= 0 || static_cast<size_t>(length) >= sizeof(row)) {
     return 0;
   }
@@ -2139,7 +2209,7 @@ void writeLogHeader(File &logFile, bool summaryIsFinal, const MissionLogSummary 
   logFile.printf("# HEIGHT_MARGIN_M=%.2f\n", flightSettings.heightMarginM);
   logFile.printf("# ESTIMATED_SPEED_MPS=%.2f\n", flightSettings.estimatedSpeedMps);
   logFile.printf("# SPEED_MARGIN_MPS=%.2f\n", flightSettings.speedMarginMps);
-  logFile.println("counter;ms;state;power;pyro;ax_g;ay_g;az_g;gx_dps;gy_dps;gz_dps;temp_c;pressure_hpa;battery_v;altitude_m;vertical_velocity_mps;roll_deg;pitch_deg;estimated_apogee_drop_m;actual_apogee_drop_m;apogee_drop_error_m;health_bits;baro_rejected;yaw_deg");
+  logFile.println("counter;ms;state;power;pyro;ax_g;ay_g;az_g;gx_dps;gy_dps;gz_dps;temp_c;pressure_hpa;battery_v;altitude_m;vertical_velocity_mps;roll_deg;pitch_deg;estimated_apogee_drop_m;actual_apogee_drop_m;apogee_drop_error_m;health_bits;baro_rejected;yaw_deg;att_valid;tilt_deg;tilt_dir_deg;spin_deg;q_w;q_x;q_y;q_z");
 }
 
 MissionLogSummary previewLogSummary() {
@@ -2840,6 +2910,7 @@ void updateFlightStateFromSamples() {
       // the boot baseline (pressure drift, a sealed bay pushed shut) that looks like a large
       // drop from the peak and declares apogee, and passes the minimum-height check.
       startMissionLog();
+      launchAttitude = attitude;
       launchMs = millis();
       launchConfirmCount = 0;
       launchAltitudeM = currentAltitude;
