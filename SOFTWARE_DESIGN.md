@@ -139,13 +139,13 @@ A flight is recorded in two stages: samples are collected in a RAM buffer during
 
 | Setting | Where | Value | Meaning |
 |---|---|---|---|
-| RAM log buffer | `FLIGHT_LOG_CAPACITY` in [src/main.cpp](src/main.cpp) | 6144 samples | 44 bytes per sample = 270 KB, 307 s at 20 Hz |
+| RAM log buffer | `FLIGHT_LOG_CAPACITY` in [src/main.cpp](src/main.cpp) | 6144 samples | 48 bytes per sample = 295 KB, 307 s at 20 Hz |
 | Flash filesystem | `board_build.filesystem_size` in [platformio.ini](platformio.ini) | 2M | Holds `Settings.ini`, the info files and `/logs/Flight_*.csv` |
 
 Rule of thumb for planning:
 
-- RAM: 880 bytes per second of flight (20 samples/s x 44 bytes).
-- Flash: about 135 bytes per CSV row, so about 2.7 KB per second of flight. A full 307 s log is roughly 830 KB; a typical 60 s flight is roughly 160 KB.
+- RAM: 960 bytes per second of flight (20 samples/s x 48 bytes).
+- Flash: about 190 bytes per CSV row (with the attitude columns), so about 3.8 KB per second of flight. A full 307 s log is roughly 1.2 MB; a typical 60 s flight is roughly 230 KB.
 - The landing timeout is at least 300 s, so with default settings a flight is saved before the RAM buffer runs out.
 
 ### Long flights and full storage
@@ -159,7 +159,7 @@ Rule of thumb for planning:
 
 Both values can be changed, but keep these limits in mind:
 
-- **RAM buffer:** the RP2350 has 512 KB RAM. With 6144 samples the firmware uses about 288 KB statically, leaving about 230 KB for heap and stack (FatFS, the flash translation layer, USB mass storage, file buffers). Keep at least 64 KB free. The practical maximum is about 9000 samples. Check the `RAM:` line of the build output after every change.
+- **RAM buffer:** the RP2350 has 512 KB RAM. With 6144 samples the firmware uses about 313 KB statically, leaving about 210 KB for heap and stack (FatFS, the flash translation layer, USB mass storage, file buffers). Keep at least 64 KB free. The practical maximum is about 8000 samples. Check the `RAM:` line of the build output after every change.
 - **Flash filesystem:** the board has 4 MB flash. Firmware, filesystem and the 4 KB EEPROM area share it, so `filesystem_size` can go up to about 3.5 MB while the firmware stays below about 500 KB. A larger filesystem also uses a little more heap for the flash translation layer (about 8 KB per extra MB).
 - **Changing `filesystem_size` reformats the filesystem on the first boot after the upload.** The filesystem start address moves, the old metadata no longer matches and is discarded, and a fresh empty filesystem is created. Copy all logs off the board first and re-enter your `Settings.ini` values afterwards.
 - Saving a long log takes several seconds after landing (estimated 10-20 s for a full buffer). The status LED can stop updating during that time; do not remove power until it continues.

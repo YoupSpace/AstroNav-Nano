@@ -142,6 +142,7 @@ The status LED shows one colour per state. Breathing means waiting on the ground
 | USB mode | blue, breathing |
 | Calibrating | yellow, blinking: keep the board still |
 | Idle (ready for launch) | green, breathing |
+| Idle, barometer vent suspect | breathing, alternately green and yellow: see "Barometer check on the pad" below |
 | Boost | orange, solid |
 | Coast | purple, solid |
 | Descent (after apogee) | cyan, solid |
@@ -201,7 +202,7 @@ When apogee is confirmed the board enters `Descent`, and:
 - with `FIRE_PYRO_APOGEE=TRUE`, the pyro output receives a one-second pulse if the barometer is reliable, climbed at least 1 m above the launch point, and the peak is at least `MIN_PYRO_FIRE_HEIGHT_M` above the launch point;
 - with `FIRE_PYRO_APOGEE=FALSE`, the event is logged but the output is not fired.
 
-`Landed` is declared when one sensor is completely calm and the other shows at most minimal movement (for example wind rocking). A rocket still swinging, for example in a tree, keeps waiting until it settles. A timeout that scales with the real peak height guarantees the log is always saved, also when both sensors have failed. The flight log header records what the board decided: `DETECTED_APOGEE_M`, `APOGEE_TRIGGER`, `APOGEE_DROP_FROM_PEAK_M` (how far below the peak the barometer was when apogee was declared), `BARO_CLIMB_M` (how far the barometer climbed above the launch point), `PYRO_BLOCKED_REASON`, `LANDING_TRIGGER`, `BARO_REJECTED_SAMPLES` and `SAMPLE_GAPS`. A `BARO_CLIMB_M` close to 0 after a real flight means the barometer did not see the flight: check the vent holes.
+`Landed` is declared when one sensor is completely calm and the other shows at most minimal movement (for example wind rocking). A rocket still swinging, for example in a tree, keeps waiting until it settles. A timeout that scales with the real peak height guarantees the log is always saved, also when both sensors have failed. The flight log header records what the board decided: `DETECTED_APOGEE_M`, `APOGEE_TRIGGER`, `APOGEE_DROP_FROM_PEAK_M` (how far below the peak the barometer was when apogee was declared), `BARO_CLIMB_M` (how far the barometer climbed above the launch point), `PYRO_BLOCKED_REASON`, `LANDING_TRIGGER`, `BARO_REJECTED_SAMPLES`, `BARO_SEALED` and `SAMPLE_GAPS`. A `BARO_CLIMB_M` close to 0 after a real flight means the barometer did not see the flight: check the vent holes.
 
 Sensor fallback can allow healthy sensor paths to continue supporting state logic when another reading is invalid, but fallback behavior is not a reason to ignore warnings or continue an unsafe operation.
 
@@ -234,6 +235,18 @@ Do not modify the original log. Work on a copy for analysis.
 ### Advanced: interpret a CSV log
 
 The log includes a sample counter and time in milliseconds, power mode, flight state, pyro flag, sensor values, derived altitude and velocity, orientation, and health bits. Orientation comes in three columns. `roll_deg` and `pitch_deg` come from the accelerometer: `pitch_deg` is the angle of the rocket body above the horizon (90 is straight up), and both are only reliable while the rocket is still, on the pad or after landing. `yaw_deg` (the last column) is the turn about the board Z axis since launch, added up from the gyro at each sample. The accelerometer cannot measure yaw, so it starts at 0 at launch, stays 0 in the samples before launch, and drifts a few degrees over a flight. Logs from firmware v1.2.4 and older have no `yaw_deg` column.
+
+From firmware v1.2.9 the log also has the 3D orientation from the gyro, tracked 200 times per second. Unlike `roll_deg` and `pitch_deg` it stays right during the whole flight. Eight columns follow `yaw_deg`:
+
+| Column | Meaning |
+| --- | --- |
+| `att_valid` | 1 when the orientation can be trusted. 0 before the board has levelled itself on the pad, and for the rest of a flight once the gyro went past its range (for example in the ejection shock). |
+| `tilt_deg` | Angle of the rocket from vertical: 0 is straight up, 90 is horizontal, 180 is straight down. |
+| `tilt_dir_deg` | Which way the rocket leans, 0 to 360°, relative to how it stood on the pad. It is not a compass direction. |
+| `spin_deg` | Turn about the rocket's long axis since launch, -180 to 180° (it wraps around every full turn). |
+| `q_w`, `q_x`, `q_y`, `q_z` | The complete orientation as a quaternion (board to world, world Z up). AstroNav Mission Control uses it for the 3D replay. |
+
+Before the board has levelled itself after startup, the columns after `att_valid` are empty.
 
 Compare the recorded state transitions with independent mission data and note any warning or fault condition before drawing conclusions.
 
@@ -271,6 +284,16 @@ The total angle does not depend on how fast you turn. A reading of about 45 or a
    - `no pressure change seen`: fine if you did not change the pressure. Repeat the stairs or bag step; if the pressure still does not move, treat it as sealed.
 
 A hard movement can be taken as a launch, which cancels the test. Lift the board gently.
+
+### Barometer check on the pad
+
+From firmware v1.2.9 the board also checks the barometer by itself while it waits in `Idle`. After power-on the board warms up by a few degrees. An open barometer hardly changes its pressure reading when that happens; a clogged one follows the temperature, by about 3.5 hPa per °C or more. Once the temperature has changed by at least 1 °C and the pressure has followed it by more than 2.5 hPa per °C for 3 seconds, the board:
+
+- prints `[BARO] WARNING: pressure follows temperature ...` over serial,
+- breathes alternately green and yellow instead of only green,
+- writes `BARO_SEALED=YES` in the next flight log (otherwise `BARO_SEALED=NO`).
+
+It does not block the launch or change any flight decision: if the barometer really misses the flight, the pyro is already blocked by the climb check (`PYRO_BLOCKED_REASON=baro_no_climb`). Treat the warning as "do not fly yet": run `BAROTEST` and clean the vent hole. The warning stays until the board is powered off. If the board did not warm up by 1 °C (for example because it was already warm), the check stays silent, so it does not replace `BAROTEST`. Moving the board (carrying the rocket to the pad, putting it on the rod) starts the comparison again from where it comes to rest, because a change in height also changes the pressure; the check then needs another 1 °C of warming.
 
 ## 11. Troubleshooting
 
