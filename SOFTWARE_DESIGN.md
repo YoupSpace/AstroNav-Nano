@@ -56,11 +56,12 @@ filesystem start ([src/flash_identity.cpp](src/flash_identity.cpp),
 [src/board_hardware.cpp](src/board_hardware.cpp)). Both chips report the same JEDEC ID
 (`EF 40 16`), so the factory SFDP data decides:
 
-| Revision | Flash chip | SFDP revision | Basic table | Status LEDs |
-| --- | --- | --- | --- | --- |
-| Nano v1.1 | W25Q32JVUUIQ | 1.05 | 16 DWORDs | 1 |
-| Nano v1.2 | W25Q32RVXHJQ | 1.10 | 23 DWORDs | 2 |
+| Revision | Flash chip | SFDP revision | Basic table | Status LEDs | LED brightness scale |
+| --- | --- | --- | --- | --- | --- |
+| Nano v1.1 | W25Q32JVUUIQ | 1.05 | 16 DWORDs | 1 × WS2812C-2020 | 1.0 (reference) |
+| Nano v1.2 | W25Q32RVXHJQ | 1.10 | 23 DWORDs | 2 × SK6805-EC15 | 0.87 |
 
+- The brightness scale makes `LED_BRIGHTNESS_PCT` look the same on every revision with all LEDs on. From the datasheets at 5 mA: one SK6805-EC15 gives about 58% of the light of one WS2812C-2020, so two give about 1.15 times as much. With one LED on, a v1.2 is about half as bright: that is not compensated, as it would cost the power the setting saves.
 - The detected revision sets the number of status LEDs. An unknown chip drives two LEDs, which is
   harmless on a board with one.
 - A new board gets the detected revision in OTP. `generate_version.py` signs every revision in

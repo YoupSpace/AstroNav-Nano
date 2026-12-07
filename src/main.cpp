@@ -2487,8 +2487,9 @@ void flushMissionLogToFlash() {
 // Applies LED_BRIGHTNESS_PCT and LED_MODE from Settings.ini. A LED that is switched off
 // gets black, which stops the current through its red, green and blue parts.
 void setStatusLED(uint8_t r, uint8_t g, uint8_t b) {
-  float pct = clampFloat(flightSettings.ledBrightnessPct, 1.0f, 100.0f);
-  uint16_t level = static_cast<uint16_t>(pct * 2.55f + 0.5f);
+  // The revision's scale makes the same percentage look equally bright on v1.1 and v1.2.
+  float pct = clampFloat(flightSettings.ledBrightnessPct, 1.0f, 100.0f) * getBoardHardware().ledBrightnessScale;
+  uint16_t level = static_cast<uint16_t>(clampFloat(pct * 2.55f + 0.5f, 1.0f, 255.0f));
   uint32_t color = led.Color(static_cast<uint8_t>((r * level) / 255u),
                              static_cast<uint8_t>((g * level) / 255u),
                              static_cast<uint8_t>((b * level) / 255u));
