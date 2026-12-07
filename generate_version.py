@@ -7,6 +7,7 @@ import os
 import pathlib
 import re
 import secrets
+import shutil
 import base64
 import struct
 import subprocess
@@ -54,6 +55,13 @@ TRUE_ENV_VALUES = {"1", "true", "yes", "y", "on"}
 # so serial commands are never sent to unrelated devices such as printers or other boards.
 RASPBERRY_PI_USB_VID = 0x2E8A
 HEALTH_READBACK_TIMEOUT_S = 20.0
+# Must match kAstroNavOtpStartRow and sizeof(AstroNav_OTP_Data) in src/otp_memory.*:
+# 65 bytes stored as raw 24-bit rows, 3 bytes per row.
+OTP_PAYLOAD_START_ROW = 0x00C0
+OTP_PAYLOAD_SIZE = 65
+OTP_PAYLOAD_ROW_COUNT = (OTP_PAYLOAD_SIZE + 2) // 3
+PICOTOOL_PACKAGE_NAME = "tool-picotool-rp2040-earlephilhower"
+PICOTOOL_OTP_ROW_PATTERN = re.compile(r"ROW 0x([0-9a-fA-F]+)[^\n]*\n\s*VALUE 0x([0-9a-fA-F]+)")
 
 UPLOAD_STATUS = {
     "requested": False,
@@ -61,6 +69,7 @@ UPLOAD_STATUS = {
     "key_mode": "dummy",
     "track_serial": False,
     "upload_port": "",
+    "picotool_path": None,
     "otp_preflight": None,
     "otp_preflight_bypass": False,
     "recovery_skip_filesystem_writes": False,
@@ -670,6 +679,100 @@ def read_otp_preflight_from_device(upload_port):
     return None
 
 
+def parse_picotool_otp_rows(output_text):
+    """Map row number -> 24-bit value from `picotool otp get -r -n` output.
+
+    Rows without a picotool definition print as "ROW 0x00c0" followed by "VALUE 0x000000".
+    """
+    rows = {}
+    for match in PICOTOOL_OTP_ROW_PATTERN.finditer(output_text):
+        rows[int(match.group(1), 16)] = int(match.group(2), 16) & 0xFFFFFF
+    return rows
+
+
+def decode_otp_payload_bytes(payload):
+    """Same checks as the firmware's DUMP_OTP (see src/otp_memory.cpp), done on the host."""
+    magic_header = struct.unpack_from("<I", payload, 0)[0]
+    manufacturer_id = payload[4:14]
+    product_id = payload[14:19]
+    production_date = payload[21:38]
+    serial_number = struct.unpack_from("<I", payload, 38)[0]
+    warranty_signature = struct.unpack_from("<I", payload, 45)[0]
+    reserved = bytes(payload[49:65])
+
+    legacy_layout = all(value == 0 for value in reserved[1:])
+    metadata_layout = (
+        all(chr(value) in "0123456789abcdefABCDEF" for value in reserved[2:9])
+        and all(value == 0 for value in reserved[9:])
+    )
+    magic_valid = magic_header == MAGIC_HEADER
+    payload_valid = (
+        magic_valid
+        and manufacturer_id == MANUFACTURER_ID.encode("ascii").ljust(10, b"\0")
+        and product_id == PRODUCT_ID.encode("ascii").ljust(5, b"\0")
+        and production_date[-1] == 0
+        and serial_number != 0
+        and warranty_signature != 0
+        and (legacy_layout or metadata_layout)
+    )
+    return {
+        "serial": format_display_serial(serial_number) if magic_valid and serial_number != 0 else None,
+        "magic_valid": magic_valid,
+        "payload_valid": payload_valid,
+        "blank": all(value == 0 for value in payload),
+        "reserved": reserved,
+    }
+
+
+def find_picotool(platformio_env):
+    executable_name = "picotool.exe" if os.name == "nt" else "picotool"
+    if platformio_env is not None:
+        try:
+            package_dir = platformio_env.PioPlatform().get_package_dir(PICOTOOL_PACKAGE_NAME)
+        except Exception:
+            package_dir = None
+        if package_dir:
+            candidate = pathlib.Path(package_dir) / executable_name
+            if candidate.is_file():
+                return str(candidate)
+    return shutil.which("picotool")
+
+
+def read_otp_preflight_from_bootsel(picotool_path):
+    """Read the AstroNav OTP rows from a board in BOOTSEL mode, without any firmware on it.
+
+    A brand-new board has an empty flash, so it starts in BOOTSEL mode and cannot answer
+    DUMP_OTP over serial. The RP2350 boot ROM can still read OTP over USB, so picotool tells
+    us whether this board is really blank. Returns None when that cannot be determined.
+    """
+    if not picotool_path:
+        print(color_text(ANSI_YELLOW, "WARNING: picotool not found. BOOTSEL OTP check skipped."))
+        return None
+
+    first_row = OTP_PAYLOAD_START_ROW
+    row_numbers = list(range(first_row, first_row + OTP_PAYLOAD_ROW_COUNT))
+    # Decimal row numbers: picotool parses these as absolute rows.
+    command = [picotool_path, "otp", "get", "-r", "-n"] + [str(row) for row in row_numbers]
+    try:
+        result = subprocess.run(command, capture_output=True, text=True, timeout=20)
+    except (OSError, subprocess.SubprocessError) as error:
+        print(color_text(ANSI_YELLOW, f"WARNING: BOOTSEL OTP check failed to run picotool: {error}"))
+        return None
+
+    rows = parse_picotool_otp_rows(result.stdout)
+    if result.returncode != 0 or any(row not in rows for row in row_numbers):
+        details = " ".join((result.stdout + " " + result.stderr).split())[:300]
+        print(color_text(ANSI_YELLOW, f"WARNING: No readable board in BOOTSEL mode (picotool rc={result.returncode}). {details}"))
+        return None
+
+    payload = bytearray()
+    for row in row_numbers:
+        payload += rows[row].to_bytes(3, "little")
+    status = decode_otp_payload_bytes(bytes(payload[:OTP_PAYLOAD_SIZE]))
+    print(color_text(ANSI_CYAN, f"INFO: OTP read in BOOTSEL mode with picotool: blank={'YES' if status['blank'] else 'NO'}."))
+    return status
+
+
 def read_health_from_device(upload_port):
     try:
         import serial  # type: ignore
@@ -944,6 +1047,7 @@ def register_platformio_upload_hook(platformio_env):
 
     UPLOAD_STATUS["requested"] = any(target == "upload" for target in COMMAND_LINE_TARGETS)
     UPLOAD_STATUS["upload_port"] = resolve_upload_port(platformio_env)
+    UPLOAD_STATUS["picotool_path"] = find_picotool(platformio_env)
     UPLOAD_STATUS["otp_preflight_bypass"] = parse_bool_value(
         get_platformio_option(platformio_env, "custom_otp_preflight_bypass", "false")
     )
@@ -1045,14 +1149,25 @@ def main(cli_args):
             print(color_text(ANSI_YELLOW, "WARNING: OTP preflight bypass enabled for recovery upload. Existing OTP will be preserved; automatic provisioning is disabled."))
         else:
             otp_preflight = read_otp_preflight_from_device(UPLOAD_STATUS["upload_port"])
+            if otp_preflight is None:
+                # No firmware answered over serial. A new board with an empty flash sits in
+                # BOOTSEL mode, so read its OTP through the boot ROM instead.
+                otp_preflight = read_otp_preflight_from_bootsel(UPLOAD_STATUS.get("picotool_path"))
         UPLOAD_STATUS["otp_preflight"] = otp_preflight
         if UPLOAD_STATUS["otp_preflight_bypass"]:
             is_new_board_armed = False
         elif otp_preflight is None:
             if not is_new_board_armed:
-                raise RuntimeError("FATAL: Unable to read device OTP before upload. Set ASTRONAV_NEW_BOARD=1 only when intentionally provisioning a new board.")
+                raise RuntimeError(
+                    "FATAL: Unable to read device OTP before upload, over serial or in BOOTSEL mode. "
+                    "Connect one board, or hold BOOTSEL while plugging it in, and try again. "
+                    "Set ASTRONAV_NEW_BOARD=1 only when intentionally provisioning a new board."
+                )
             print(color_text(ANSI_YELLOW, "WARNING: OTP preflight unavailable; explicit new-board override is active."))
         elif otp_preflight.get("blank") is True:
+            # A blank OTP proves this is a new board, so it gets a production serial. Without
+            # this the build carries serial 0 and the firmware refuses to write the OTP.
+            is_new_board_armed = True
             print(color_text(ANSI_CYAN, "INFO: Blank OTP detected. Automatically provisioning this new board."))
         else:
             reserved = otp_preflight.get("reserved") or b""
