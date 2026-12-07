@@ -437,6 +437,7 @@ Global brightness is 40/255.
 | --- | --- | --- |
 | `DUMP_HEALTH` | any state | Prints health flags (also read by the upload script). |
 | `DUMP_OTP` | any state | Prints the OTP identity. |
+| `DUMP_FLASH_ID` | any state | Prints what the flash chip reported at startup: JEDEC ID, unique ID, status registers and SFDP data. |
 | `FLIGHT` / `EXITUSB` / `ARM` | `UsbMode` | Detaches the drive, remounts, reloads `Settings.ini`, calibrates, goes to `Idle`. |
 | `PYROTEST` (twice within 5 s) | `Idle`, before launch | 1 s pyro pulse; does not latch the flight pyro. |
 | `GYROTEST` | `Idle`, before launch | For 10 s integrates the bias-corrected gyro (`updateGyroTest`) and prints the total angle per axis. A 90° turn must read about ±90. Read-only; cancelled when the board leaves `Idle`. |

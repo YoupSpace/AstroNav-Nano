@@ -11,6 +11,7 @@
 #include "hardware_control.h"
 #include "attitude.h"
 #include "otp_memory.h"
+#include "flash_identity.h"
 #include "usb_info_files.h"
 #include "build_info.h"
 
@@ -2110,6 +2111,12 @@ void handleSerialCommand(const char *command) {
     return;
   }
 
+  if (strcmp(upperCommand, "DUMP_FLASH_ID") == 0) {
+    // Prints the values read at startup; no flash command is sent now.
+    printFlashIdentity();
+    return;
+  }
+
   if (strcmp(upperCommand, "DUMP_HEALTH") == 0) {
     Serial.printf("[HEALTH] healthy=%s state=%s power=%s vin_mv=%ld warning=%s critical=%s bits=%u\n",
                   systemHealthy() ? "YES" : "NO",
@@ -3264,6 +3271,10 @@ void setup() {
   pinMode(PIN_SERVO_2, OUTPUT);
   digitalWrite(PIN_SERVO_1, LOW);
   digitalWrite(PIN_SERVO_2, LOW);
+
+  // Before the USB drive, the filesystem and the flight logic start: reading the flash
+  // chip's ID briefly stops execute-in-place.
+  readFlashIdentityAtStartup();
 
   Serial.begin(115200);
   led.begin();
