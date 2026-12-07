@@ -16,7 +16,9 @@ void writeSettingsSection(File &file,
 						   bool firePyroAtApogee,
 						   float minPyroFireHeightM,
 						   float ledBrightnessPct,
-						   const char *ledMode);
+						   const char *ledMode,
+						   float apogeePyroDelayS,
+						   const char *rocketName);
 void writeDebugSection(File &file,
 				  const char *faultReason,
 				  bool coreTickOk,

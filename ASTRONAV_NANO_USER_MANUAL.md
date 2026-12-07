@@ -95,6 +95,8 @@ The board enters USB mass-storage mode only when it classifies its input as USB 
 | `MIN_PYRO_FIRE_HEIGHT_M` | The pyro never fires unless the rocket climbed at least this many metres above the launch point. You can raise it, but not below `5.0`: a lower value is rejected and the default is kept. | `5.0` (minimum) |
 | `LED_BRIGHTNESS_PCT` | Brightness of the status LEDs, `1` to `100` percent. | `16` |
 | `LED_MODE` | Which status LEDs are used: `BOTH`, `LED1` (first LED in the chain), `LED2` or `OFF`. | `BOTH` |
+| `APOGEE_PYRO_DELAY_S` | Seconds from detected apogee to the pyro pulse, `0` to `10`. `0` fires at apogee. | `0` |
+| `ROCKET_NAME` | A name for the rocket, written in every flight log. Up to 24 characters: letters, digits, spaces and punctuation except `; # = [ ] "` and `\`. Leave empty for none. | empty |
 
 The estimate and margin settings are a **baseline**, not a limit: accurate values let the flight controller react faster and more precisely, but apogee and landing are still detected when the real flight is much lower or much higher than estimated.
 
@@ -109,6 +111,10 @@ Recommended beginner procedure:
 5. Reconnect over USB and confirm that the values are still present.
 
 `LED_BRIGHTNESS_PCT` and `LED_MODE` save a little power: each lit LED draws a few milliamps at the default brightness. With `LED_MODE=OFF` the board shows no status at all, also not that it is armed or that something is wrong, so check its state over USB or serial before you fly. An unrecognized `LED_MODE` value is treated as `BOTH`.
+
+`APOGEE_PYRO_DELAY_S` lets a fast rocket slow down before the parachute opens, so it is less likely to tear. During the delay the rocket falls: when the delay ends, it must still be at least `MIN_PYRO_FIRE_HEIGHT_M` above the launch point, otherwise the pyro does not fire (`PYRO_BLOCKED_REASON=below_min_height_after_delay`). On a low flight a long delay therefore means no deployment at all; keep it short. If the flight ends before the delay is over, the log shows `PYRO_BLOCKED_REASON=delay_pending`. The log header records the delay used as `APOGEE_PYRO_DELAY_S`.
+
+`ROCKET_NAME` is written at the top of every flight log (`# ROCKET_NAME=...`), so flights of different rockets are easy to tell apart. Characters that are not allowed are removed and a longer name is cut to 24 characters; the file is then rewritten with the cleaned name.
 
 `FIRE_PYRO_APOGEE=FALSE` is useful for sensor and detection tests: apogee can still be detected and logged, but the automatic pyro pulse is blocked. It is not a substitute for physically safe wiring.
 
@@ -203,7 +209,7 @@ If the IMU never reads free fall (a tumbling or fast-spinning rocket, or a board
 
 When apogee is confirmed the board enters `Descent`, and:
 
-- with `FIRE_PYRO_APOGEE=TRUE`, the pyro output receives a one-second pulse if the barometer is reliable, climbed at least 1 m above the launch point, and the peak is at least `MIN_PYRO_FIRE_HEIGHT_M` above the launch point;
+- with `FIRE_PYRO_APOGEE=TRUE`, the pyro output receives a one-second pulse if the barometer is reliable, climbed at least 1 m above the launch point, and the peak is at least `MIN_PYRO_FIRE_HEIGHT_M` above the launch point. With `APOGEE_PYRO_DELAY_S` above 0 the pulse comes that many seconds later, and only if the rocket is then still at least `MIN_PYRO_FIRE_HEIGHT_M` above the launch point;
 - with `FIRE_PYRO_APOGEE=FALSE`, the event is logged but the output is not fired.
 
 `Landed` is declared when one sensor is completely calm and the other shows at most minimal movement (for example wind rocking). A rocket still swinging, for example in a tree, keeps waiting until it settles. A timeout that scales with the real peak height guarantees the log is always saved, also when both sensors have failed. The flight log header records what the board decided: `DETECTED_APOGEE_M`, `APOGEE_TRIGGER`, `APOGEE_DROP_FROM_PEAK_M` (how far below the peak the barometer was when apogee was declared), `BARO_CLIMB_M` (how far the barometer climbed above the launch point), `PYRO_BLOCKED_REASON`, `LANDING_TRIGGER`, `BARO_REJECTED_SAMPLES`, `BARO_SEALED` and `SAMPLE_GAPS`. A `BARO_CLIMB_M` close to 0 after a real flight means the barometer did not see the flight: check the vent holes.

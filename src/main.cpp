@@ -241,6 +241,12 @@ enum class LedMode : uint8_t { Both, Led1, Led2, Off };
 
 // 16% of full brightness: the level the board always used (40 of 255).
 static constexpr float LED_BRIGHTNESS_DEFAULT_PCT = 16.0f;
+// ROCKET_NAME: short so Settings.ini and every log header stay small. Mission Control uses
+// the same limit and character set.
+static constexpr size_t ROCKET_NAME_MAX_LENGTH = 24;
+// APOGEE_PYRO_DELAY_S: time from detected apogee to the pyro pulse. Long enough to let a
+// fast rocket slow down before the parachute opens, short enough to deploy well above ground.
+static constexpr float APOGEE_PYRO_DELAY_MAX_S = 10.0f;
 
 struct FlightSettings {
   float estimatedHeightM = 120.0f;
@@ -252,6 +258,8 @@ struct FlightSettings {
   float minPyroFireHeightM = 5.0f;
   float ledBrightnessPct = LED_BRIGHTNESS_DEFAULT_PCT;
   LedMode ledMode = LedMode::Both;
+  float apogeePyroDelayS = 0.0f;
+  char rocketName[ROCKET_NAME_MAX_LENGTH + 1] = "";
 };
 
 struct DeviceProfile {
@@ -494,8 +502,11 @@ float flightMaxPlausibleSpeedMps = 100.0f;
 float flightExpectedApogeeLowM = 100.0f;
 float flightExpectedApogeeHighM = 140.0f;
 float flightMinPyroFireHeightM = 5.0f;
+uint32_t flightApogeePyroDelayMs = 0;
 float launchAltitudeM = 0.0f;
 uint32_t pyroRetryUntilMs = 0;
+// Apogee pyro: earliest fire time (apogee + APOGEE_PYRO_DELAY_S). pyroRetryUntilMs counts from here.
+uint32_t pyroFireNotBeforeMs = 0;
 const char *pyroBlockedReason = "none";
 uint32_t sampleGaps = 0;
 
@@ -745,6 +756,8 @@ void applyFlightSettings() {
   flightExpectedApogeeLowM = flightSettings.estimatedHeightM - heightMargin;
   flightExpectedApogeeHighM = flightSettings.estimatedHeightM + heightMargin;
   flightMinPyroFireHeightM = clampFloat(flightSettings.minPyroFireHeightM, MIN_PYRO_FIRE_HEIGHT_FLOOR_M, 10000.0f);
+  flightApogeePyroDelayMs = static_cast<uint32_t>(
+      clampFloat(flightSettings.apogeePyroDelayS, 0.0f, APOGEE_PYRO_DELAY_MAX_S) * 1000.0f + 0.5f);
 
   // Twice the expected top speed: anything faster between two samples is a sensor glitch.
   flightMaxPlausibleSpeedMps = clampFloat((flightSettings.estimatedSpeedMps + speedMargin) * 2.0f, 50.0f, 12000.0f);
@@ -760,6 +773,8 @@ void makeDefaultFlightSettings() {
   flightSettings.minPyroFireHeightM = MIN_PYRO_FIRE_HEIGHT_FLOOR_M;
   flightSettings.ledBrightnessPct = LED_BRIGHTNESS_DEFAULT_PCT;
   flightSettings.ledMode = LedMode::Both;
+  flightSettings.apogeePyroDelayS = 0.0f;
+  flightSettings.rocketName[0] = '\0';
   applyFlightSettings();
 }
 
@@ -878,6 +893,32 @@ bool parseLedMode(const char *text, LedMode &out) {
   return false;
 }
 
+// ROCKET_NAME characters: printable ASCII, except those that could break an INI or CSV
+// reader (; # = [ ] " \\). The same set is enforced by Mission Control.
+bool isRocketNameChar(char c) {
+  return c >= 0x20 && c <= 0x7E && strchr(";#=[]\"\\", c) == nullptr;
+}
+
+// Copies the allowed characters of `value` into `name`, at most ROCKET_NAME_MAX_LENGTH,
+// without leading or trailing spaces. Returns false when anything had to be removed.
+bool sanitizeRocketName(const char *value, char *name, size_t nameSize) {
+  size_t limit = nameSize - 1 < ROCKET_NAME_MAX_LENGTH ? nameSize - 1 : ROCKET_NAME_MAX_LENGTH;
+  size_t length = 0;
+  bool clean = true;
+  for (const char *c = value; *c; c++) {
+    if (!isRocketNameChar(*c) || length >= limit || (length == 0 && *c == ' ')) {
+      clean = false;
+      continue;
+    }
+    name[length++] = *c;
+  }
+  while (length > 0 && name[length - 1] == ' ') {
+    length--;
+  }
+  name[length] = '\0';
+  return clean;
+}
+
 bool readSettingLine(const char *line, const char *key, char *valueBuffer, size_t valueBufferSize) {
   size_t keyLength = strlen(key);
   if (strncmp(line, key, keyLength) != 0 || line[keyLength] != '=') {
@@ -973,9 +1014,11 @@ bool loadFlightSettings() {
     {"LAUNCH_THRESHOLD_G", &flightSettings.launchThresholdG, 1.15f, 4.0f, false},
     {"MIN_PYRO_FIRE_HEIGHT_M", &flightSettings.minPyroFireHeightM, MIN_PYRO_FIRE_HEIGHT_FLOOR_M, 10000.0f, false},
     {"LED_BRIGHTNESS_PCT", &flightSettings.ledBrightnessPct, 1.0f, 100.0f, false},
+    {"APOGEE_PYRO_DELAY_S", &flightSettings.apogeePyroDelayS, 0.0f, APOGEE_PYRO_DELAY_MAX_S, false},
   };
   bool firePyroAtApogeeLoaded = false;
   bool ledModeLoaded = false;
+  bool rocketNameLoaded = false;
   char currentSection[32] = {0};
   char line[128];
 
@@ -1038,6 +1081,14 @@ bool loadFlightSettings() {
         settingsDirty = true;
       }
     }
+
+    if (!matched && readSettingLine(line, "ROCKET_NAME", value, sizeof(value))) {
+      rocketNameLoaded = true;
+      if (!sanitizeRocketName(value, flightSettings.rocketName, sizeof(flightSettings.rocketName))) {
+        Serial.printf("[SETTINGS] ROCKET_NAME='%s' shortened or cleaned to '%s'.\n", value, flightSettings.rocketName);
+        settingsDirty = true;
+      }
+    }
   }
 
   settingsFile.close();
@@ -1047,7 +1098,7 @@ bool loadFlightSettings() {
       settingsDirty = true;
     }
   }
-  if (!firePyroAtApogeeLoaded || !ledModeLoaded) {
+  if (!firePyroAtApogeeLoaded || !ledModeLoaded || !rocketNameLoaded) {
     settingsDirty = true;
   }
 
@@ -1306,7 +1357,9 @@ void persistDeviceProfile() {
                                     flightSettings.firePyroAtApogee,
                                     flightSettings.minPyroFireHeightM,
                                     flightSettings.ledBrightnessPct,
-                                    ledModeName(flightSettings.ledMode));
+                                    ledModeName(flightSettings.ledMode),
+                                    flightSettings.apogeePyroDelayS,
+                                    flightSettings.rocketName);
   infoFile.println();
   infoFile.println("[profile]");
   writeProfileFieldLine(infoFile, "MAGIC", "50455246");
@@ -1596,6 +1649,7 @@ void startMissionLog() {
   baroRejectedSamples = 0;
   pyroBlockedReason = "none";
   pyroRetryUntilMs = 0;
+  pyroFireNotBeforeMs = 0;
   sampleGaps = 0;
   flightFastImuTicks = 0;
   flightFastImuGaps = 0;
@@ -2319,6 +2373,7 @@ void writeLogSummaryLines(File &logFile, const char *prefix, const MissionLogSum
   logFile.printf("# %sAPOGEE_TRIGGER=%s\n", prefix, apogeeTrigger);
   logFile.printf("# %sLAUNCH_ALTITUDE_M=%.2f\n", prefix, launchAltitudeM);
   logFile.printf("# %sMIN_PYRO_FIRE_HEIGHT_M=%.1f\n", prefix, flightMinPyroFireHeightM);
+  logFile.printf("# %sAPOGEE_PYRO_DELAY_S=%.1f\n", prefix, flightApogeePyroDelayMs / 1000.0f);
   const char *pyroReason = pyroBlockedReason;
   if (!apogeeDetected && !pyroLatched) {
     pyroReason = pyroFireAtApogeeAllowed ? "no_apogee" : "disabled";
@@ -2345,6 +2400,7 @@ void writeLogSummaryLines(File &logFile, const char *prefix, const MissionLogSum
 void writeLogHeader(File &logFile, bool summaryIsFinal, const MissionLogSummary &summary) {
   logFile.println("# AstroNav Nano Flight Log");
   logFile.printf("# Flight Number: %lu\n", static_cast<unsigned long>(currentFlightNumber));
+  logFile.printf("# ROCKET_NAME=%s\n", flightSettings.rocketName);
   logFile.printf("# Boot Time Ms: %lu\n", static_cast<unsigned long>(bootMs));
   if (summaryIsFinal) {
     logFile.printf("# Samples: %u\n", missionLogCount);
@@ -2996,6 +3052,11 @@ void tryApogeePyro(bool baroReliable) {
     pyroBlockedReason = "below_min_height";
     return;
   }
+  // After a delay the rocket has fallen: it must still be above the same safety height.
+  if (flightApogeePyroDelayMs > 0 && currentAltitude - launchAltitudeM < flightMinPyroFireHeightM) {
+    pyroBlockedReason = "below_min_height_after_delay";
+    return;
+  }
   pyroBlockedReason = "none";
   firePyro();
 }
@@ -3183,8 +3244,14 @@ void updateFlightStateFromSamples() {
         apogeeTrigger = "baro_descent";
       }
       setFlightState(FlightState::Descent);
-      pyroRetryUntilMs = millis() + PYRO_RETRY_WINDOW_MS;
-      tryApogeePyro(baroReliable);
+      pyroFireNotBeforeMs = millis() + flightApogeePyroDelayMs;
+      pyroRetryUntilMs = pyroFireNotBeforeMs + PYRO_RETRY_WINDOW_MS;
+      if (flightApogeePyroDelayMs == 0) {
+        tryApogeePyro(baroReliable);
+      } else if (!pyroLatched) {
+        // Replaced by the real outcome once the delay is over; stays if the flight ends first.
+        pyroBlockedReason = pyroFireAtApogeeAllowed ? "delay_pending" : "disabled";
+      }
       apogeeConfirmCount = 0;
       apogeeFallbackConfirmCount = 0;
       apogeePeakHoldCount = 0;
@@ -3192,6 +3259,7 @@ void updateFlightStateFromSamples() {
     }
 
   } else if (flightState == FlightState::Descent && !pyroLatched &&
+             static_cast<int32_t>(millis() - pyroFireNotBeforeMs) >= 0 &&
              static_cast<int32_t>(pyroRetryUntilMs - millis()) > 0) {
     tryApogeePyro(baroReliable);
   }

@@ -93,7 +93,8 @@ In this repository:
   charge's pressure spike, are filtered out.
 - **The pyro** fires at apogee only if the barometer is reliable and the rocket climbed at least
   `MIN_PYRO_FIRE_HEIGHT_M` above the launch point (default and hard minimum 5 m, enforced by
-  the firmware itself). That protects people handling an armed board.
+  the firmware itself). That protects people handling an armed board. An optional
+  `APOGEE_PYRO_DELAY_S` (0–10 s) fires it later, if the rocket is then still above that height.
 - **Landing** is confirmed when one sensor is completely calm and the other barely moves. A
   timeout makes sure the log is always saved.
 - **Nothing is written to flash during a normal flight.** The log is saved after landing to

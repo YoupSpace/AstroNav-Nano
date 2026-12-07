@@ -47,6 +47,9 @@ Current Settings.ini keys
   - MIN_PYRO_FIRE_HEIGHT_M = float, minimum climb above the launch point before the pyro may fire, 5.0 or higher
   - LED_BRIGHTNESS_PCT = float, status LED brightness in percent, 1 to 100, default 16
   - LED_MODE = BOTH, LED1, LED2 or OFF, which status LEDs are used, default BOTH
+  - APOGEE_PYRO_DELAY_S = float, seconds from apogee to the pyro, 0.0 to 10.0, default 0.0
+  - ROCKET_NAME = text, up to 24 printable ASCII characters except ; # = [ ] " \, default empty.
+    Firmware removes other characters and cuts longer names, then rewrites the file.
 - [profile]
   - MAGIC = 32-bit hex, expected value 50455246
   - VERSION = integer, expected value 1

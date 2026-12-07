@@ -43,11 +43,17 @@ void writeHowtoText(File &file) {
   file.println("  this many meters above the launch point. Default and minimum: 5.");
   file.println("  You can raise it, but not lower it: a value below 5 is rejected and 5 is kept.");
   file.println("  The pyro also never fires when the barometer is unreliable.");
+  file.println("- APOGEE_PYRO_DELAY_S: seconds from apogee to the pyro, 0 to 10. Default 0 (at apogee).");
+  file.println("  A short delay lets a fast rocket slow down before the parachute opens.");
+  file.println("  After the delay the rocket must still be above MIN_PYRO_FIRE_HEIGHT_M, or the pyro");
+  file.println("  does not fire. A long delay on a low flight can mean no deployment at all.");
   file.println("- LED_BRIGHTNESS_PCT: brightness of the status LEDs, 1 to 100. Default 16.");
   file.println("- LED_MODE: which status LEDs are used: BOTH (default), LED1, LED2 or OFF.");
   file.println("  Nano v1.1 has one LED: every mode except OFF uses it.");
   file.println("  Fewer LEDs or a lower brightness save a little power.");
   file.println("  With OFF there is no status light at all, also not for warnings or faults.");
+  file.println("- ROCKET_NAME: a name for this rocket, up to 24 characters. It is written in every");
+  file.println("  flight log, so you can tell flights of different rockets apart. Optional.");
   file.println();
   file.println("How to edit Settings.ini:");
   file.println("1. Open Settings.ini in a text editor.");
@@ -85,7 +91,9 @@ void writeSettingsSection(File &file,
              bool firePyroAtApogee,
              float minPyroFireHeightM,
              float ledBrightnessPct,
-             const char *ledMode) {
+             const char *ledMode,
+             float apogeePyroDelayS,
+             const char *rocketName) {
   file.println("[settings]");
   file.println("; AstroNav Nano flight settings");
   file.println("; Edit the values below, then save the file.");
@@ -99,12 +107,18 @@ void writeSettingsSection(File &file,
   file.println("; DANGEROUS SETTING: the pyro never fires below this height above the launch point.");
   file.println("; It protects people handling an armed board on the ground. Minimum 5: a lower value is rejected.");
   printFloatValue(file, "MIN_PYRO_FIRE_HEIGHT_M", minPyroFireHeightM, 1);
+  file.println("; Seconds from apogee to the pyro, 0 to 10. 0 fires at apogee. After the delay the");
+  file.println("; rocket must still be above MIN_PYRO_FIRE_HEIGHT_M, otherwise the pyro does not fire.");
+  printFloatValue(file, "APOGEE_PYRO_DELAY_S", apogeePyroDelayS, 1);
   file.println("; Status LEDs. Lower brightness or fewer LEDs use less power.");
   file.println("; LED_BRIGHTNESS_PCT: 1 to 100. LED_MODE: BOTH, LED1, LED2 or OFF.");
   file.println("; Nano v1.1 has one LED: every mode except OFF uses it.");
   file.println("; With OFF the board shows no status at all: no armed, warning or fault light.");
   printFloatValue(file, "LED_BRIGHTNESS_PCT", ledBrightnessPct, 0);
   file.printf("LED_MODE=%s\n", ledMode ? ledMode : "BOTH");
+  file.println("; Name shown in Mission Control and written in every flight log. Up to 24 characters;");
+  file.println("; letters, digits, spaces and most punctuation, but not ; # = [ ] \" or \\.");
+  file.printf("ROCKET_NAME=%s\n", rocketName ? rocketName : "");
 }
 
 void writeDebugSection(File &file,
