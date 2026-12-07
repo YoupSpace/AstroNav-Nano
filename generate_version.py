@@ -37,6 +37,8 @@ SERIAL_REGISTRY_CSV_PATH = SECRETS_ROOT / "serial_registry.csv"
 LEGACY_SERIAL_REGISTRY_PATH = SECRETS_ROOT / "serial_registry.txt"
 SERIAL_REGISTRY_PATH = SERIAL_REGISTRY_CSV_PATH
 PENDING_SERIAL_PATH = SECRETS_ROOT / "pending_serial.json"
+# For messages: the same folder without the user name, so build output can be shared.
+SECRETS_ROOT_DISPLAY = "<your user folder>/Documents/GitHub/YoupSpace_Secrets"
 DEFAULT_OUTPUT_HEADER = pathlib.Path("include") / "build_info.h"
 MAGIC_HEADER = 0xA57B09A2
 MANUFACTURER_ID = "YOUPSPACE"
@@ -469,13 +471,13 @@ def normalize_display_serial_text(value_text):
 
 def ensure_serial_registry_csv_exists():
     if not SECRETS_ROOT.exists():
-        print(color_text(ANSI_YELLOW, f"WARNING: Serial registry folder not found. Skipping serial registry checks for this build: {SECRETS_ROOT}"))
+        print(color_text(ANSI_YELLOW, f"WARNING: Serial registry folder not found. Skipping serial registry checks for this build: {SECRETS_ROOT_DISPLAY}"))
         return False
 
     if SERIAL_REGISTRY_CSV_PATH.exists():
         return True
 
-    print(color_text(ANSI_YELLOW, f"WARNING: Serial registry CSV not found. Skipping serial registry checks for this build: {SERIAL_REGISTRY_CSV_PATH}"))
+    print(color_text(ANSI_YELLOW, f"WARNING: Serial registry CSV not found. Skipping serial registry checks for this build: {SECRETS_ROOT_DISPLAY}/{SERIAL_REGISTRY_CSV_PATH.name}"))
     return False
 
 
@@ -995,21 +997,22 @@ def confirm_dummy_key_provisioning():
     written. Without the factory key the board permanently gets an unofficial signature.
     """
     if parse_bool_env("ASTRONAV_ALLOW_DUMMY_KEY"):
-        print(color_text(ANSI_YELLOW, "WARNING: ASTRONAV_ALLOW_DUMMY_KEY=1: provisioning this new board with the dummy warranty key."))
+        print(color_text(ANSI_CYAN, "INFO: ASTRONAV_ALLOW_DUMMY_KEY=1: setting up this new board as a self-built board."))
         return
 
-    print(color_text(ANSI_RED,
-        "WARNING: The factory warranty key was not found, and this is a new board.\n"
-        f"  Expected key file: {SECRET_KEY_PATH}\n"
-        "  If you continue, this board gets its serial number and a DUMMY warranty signature\n"
-        "  in OTP. OTP is permanent: this can never be fixed later, not even with the key."))
-    if ask_yes_no("Continue and permanently provision this board WITHOUT the factory key?"):
-        print(color_text(ANSI_YELLOW, "WARNING: Continuing with the dummy warranty key, as confirmed."))
+    print(color_text(ANSI_YELLOW,
+        "NEW BOARD: no factory key found, so this board will be set up as a self-built board.\n"
+        "  That is normal if you build the board yourself.\n"
+        "  The board gets its serial number and a self-built (unofficial) signature.\n"
+        "  This is written once and can never be changed later, also not with the factory key.\n"
+        f"  Factory key location: {SECRETS_ROOT_DISPLAY}/{SECRET_KEY_PATH.name}"))
+    if ask_yes_no("Set up this board as a self-built board?"):
+        print(color_text(ANSI_CYAN, "INFO: Setting up this board as a self-built board."))
         return
     raise RuntimeError(
-        "FATAL: Upload stopped before anything was written: the factory warranty key is missing. "
-        f"Put warranty_key.txt in {SECRETS_ROOT} and upload again. "
-        "Set ASTRONAV_ALLOW_DUMMY_KEY=1 to provision with the dummy key without being asked."
+        "STOPPED: Upload cancelled. Nothing was written to the board. "
+        f"To use the factory key, put {SECRET_KEY_PATH.name} in {SECRETS_ROOT_DISPLAY} and upload again. "
+        "To skip this question for self-built boards, set ASTRONAV_ALLOW_DUMMY_KEY=1."
     )
 
 
