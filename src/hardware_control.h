@@ -86,6 +86,9 @@ constexpr uint8_t PIN_SERVO_1 = 2;
 constexpr uint8_t PIN_SERVO_2 = 3;
 constexpr uint8_t PIN_VIN_SENSE = 27;
 constexpr uint8_t WS2812_PIN = 0;
+// Two WS2812 status LEDs, chained on WS2812_PIN. Both always show the same colour. On a board
+// with one LED the data for the second one is simply not used.
+constexpr uint16_t STATUS_LED_COUNT = 2;
 
 constexpr uint8_t ICM45686_EXPECTED_ID = 0xE9;
 constexpr uint8_t ICM_REG_ACCEL_DATA_X1_UI = 0x00;

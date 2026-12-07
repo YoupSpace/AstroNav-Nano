@@ -258,7 +258,7 @@ struct DeviceProfile {
   uint32_t checksum = 0;
 };
 
-Adafruit_NeoPixel led(1, WS2812_PIN, NEO_GRB + NEO_KHZ800);
+Adafruit_NeoPixel led(STATUS_LED_COUNT, WS2812_PIN, NEO_GRB + NEO_KHZ800);
 BMP581 baro;
 SPISettings spiSettings(500000, MSBFIRST, SPI_MODE3);
 
@@ -2412,7 +2412,7 @@ void flushMissionLogToFlash() {
 }
 
 void setStatusLED(uint8_t r, uint8_t g, uint8_t b) {
-  led.setPixelColor(0, led.Color(r, g, b));
+  led.fill(led.Color(r, g, b));
   led.show();
 }
 

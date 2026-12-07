@@ -23,6 +23,7 @@
 #define PIN_SERVO_2    3
 #define PIN_VIN_SENSE  27
 #define WS2812_PIN     0
+#define STATUS_LED_COUNT 2   // two chained WS2812 LEDs, both show the same colour
 
 #define ICM45686_EXPECTED_ID   0xE9
 
@@ -58,7 +59,7 @@ struct ImuSample {
   int16_t gz;
 };
 
-Adafruit_NeoPixel led(1, WS2812_PIN, NEO_GRB + NEO_KHZ800);
+Adafruit_NeoPixel led(STATUS_LED_COUNT, WS2812_PIN, NEO_GRB + NEO_KHZ800);
 BMP581 baro;
 SPISettings spiSettings(500000, MSBFIRST, SPI_MODE3);
 bool imuInitialized = false;
@@ -357,7 +358,7 @@ void printRuntimeSummary() {
 }
 
 void setStatusLED(uint8_t r, uint8_t g, uint8_t b) {
-  led.setPixelColor(0, led.Color(r, g, b));
+  led.fill(led.Color(r, g, b));
   led.show();
 }
 

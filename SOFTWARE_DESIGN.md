@@ -44,7 +44,7 @@ The program assumes:
 
 - MCU platform: Raspberry Pi Pico 2 / RP2350 running the Arduino framework under PlatformIO.
 - SPI bus is used for the IMU and BMP581.
-- A single WS2812 status LED is attached.
+- Two chained WS2812 status LEDs are attached; both show the same colour. A board with one LED also works.
 - GPIO27 is connected to an input-voltage sense divider.
 - GPIO1 is a pyro output that must be held low.
 - GPIO2 and GPIO3 are servo outputs that must be held low.
@@ -58,7 +58,7 @@ The program assumes:
 - GPIO7: MOSI
 - GPIO9: IMU chip select
 - GPIO12: BMP581 chip select
-- GPIO0: WS2812 status LED
+- GPIO0: WS2812 status LEDs (two, chained)
 
 ### Additional control pins
 
