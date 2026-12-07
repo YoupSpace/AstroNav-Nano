@@ -1,3 +1,33 @@
+# AstroNav Nano Firmware v1.2.9
+
+Nano v1.2 support, new settings for the pyro, the status LEDs and a rocket name, a 3D attitude in every flight log, and a check for a blocked barometer vent. Updating does not erase your logs or settings. With the new settings left at their defaults, flight decisions and the pyro work exactly as before.
+
+## Boards
+
+- **Nano v1.1 and v1.2 are recognised automatically.** The firmware reads the flash chip at startup (v1.1: W25Q32JV, v1.2: W25Q32RV) and adapts itself: one status LED on a v1.1, two on a v1.2, and the same brightness on both. `Settings.ini` shows the result under `[otp]`: `BOARD_HARDWARE`, `BOARD_FLASH_CHIP` and `BOARD_STATUS_LEDS`. The serial command `DUMP_FLASH_ID` prints the chip details.
+- **The correct hardware version is written to a new board.** A v1.2 used to be provisioned as 1.1. New boards now get the version that was detected, and a board the firmware does not recognise is not provisioned at all. Boards provisioned as 1.1 before keep working: features use the detected revision, not the stored one.
+
+## Settings
+
+- **`APOGEE_PYRO_DELAY_S`** (0 to 10 s, default 0): fire the pyro a few seconds after apogee, so a fast rocket can slow down before the parachute opens. When the delay ends the rocket must still be at least `MIN_PYRO_FIRE_HEIGHT_M` above the launch point, otherwise the pyro does not fire. New `PYRO_BLOCKED_REASON` values: `below_min_height_after_delay`, and `delay_pending` when the flight ends before the delay is over. A delay of 0 behaves exactly as before.
+- **`LED_BRIGHTNESS_PCT`** (1 to 100, default 16) and **`LED_MODE`** (`BOTH`, `LED1`, `LED2` or `OFF`): dim the status LEDs or switch one or both off to save a little power. With `OFF` there is no status light at all, also not for a fault.
+- **`ROCKET_NAME`**: up to 24 characters, written at the top of every flight log, so flights of different rockets are easy to tell apart.
+
+## Flight logs
+
+- **3D attitude in every row.** The 200 Hz gyro attitude is logged with every sample: `att_valid`, `tilt_deg`, `tilt_dir_deg`, `spin_deg` and the quaternion `q_w`..`q_z`. AstroNav Mission Control shows it as a 3D rocket in the replay. The log memory still holds the same number of samples.
+- **New header fields:** `ROCKET_NAME`, `APOGEE_PYRO_DELAY_S` and `BARO_SEALED`.
+
+## Barometer
+
+- **Warning for a blocked vent on the pad.** In Idle the board checks whether the pressure follows the temperature as it warms up, which means the barometer sees a sealed volume and cannot measure the flight. It then breathes green and yellow, prints a `[BARO] WARNING` and writes `BARO_SEALED=YES` in the next log. It changes no flight decision. Moving the board restarts the comparison, so carrying the rocket to the pad does not trigger it.
+- **More reliable barometer start.** The barometer is started up to three times before it counts as failed, so a single glitch right after power-on no longer stops the board.
+
+## Building it yourself
+
+- **Uploading to a brand-new board works.** A board that was never flashed is recognised in BOOTSEL mode instead of failing with "Unable to read device OTP".
+- **No factory key? You are asked first.** Without the YoupSpace factory key, the build asks whether to continue as a self-built board, because the identity written to a new board is permanent.
+
 # AstroNav Nano Firmware v1.2.8
 
 Cleaner flight logs and a new barometer test. Updating does not erase your logs or settings. Flight decisions and the pyro work exactly as before.
