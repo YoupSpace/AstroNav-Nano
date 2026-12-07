@@ -1335,6 +1335,8 @@ void persistDeviceProfile() {
       infoFile.println("BOARD_HARDWARE=unknown");
     }
     infoFile.printf("BOARD_FLASH_CHIP=%s\n", hardware.flashChip);
+    // Read by Mission Control to offer only the LED_MODE choices this board can show.
+    infoFile.printf("BOARD_STATUS_LEDS=%u\n", static_cast<unsigned int>(hardware.statusLedCount));
   }
   // Kept under its old name for existing readers: TRUE when the revision in OTP is the
   // revision detected from the flash chip.

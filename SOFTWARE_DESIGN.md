@@ -70,7 +70,8 @@ filesystem start ([src/flash_identity.cpp](src/flash_identity.cpp),
   corrected afterwards.
 - Boards provisioned before detection existed may say 1.1 in OTP while they are a 1.2. Features use
   the detected revision, never the OTP field. `Settings.ini` `[otp]` shows `BOARD_HARDWARE` (detected)
-  and `OTP_HARDWARE_MATCHES_BUILD` (TRUE when OTP and detected revision agree).
+  and `OTP_HARDWARE_MATCHES_BUILD` (TRUE when OTP and detected revision agree). `BOARD_STATUS_LEDS`
+  gives the LED count, so Mission Control offers only On/Off for `LED_MODE` on a one-LED board.
 - New revision: add a row to `kKnownBoards` (values from `DUMP_FLASH_ID`) and to
   `SUPPORTED_HARDWARE_VERSIONS`. If two revisions share a flash chip, this detection cannot tell them
   apart and needs another signal.
