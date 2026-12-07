@@ -43,8 +43,10 @@ DEFAULT_OUTPUT_HEADER = pathlib.Path("include") / "build_info.h"
 MAGIC_HEADER = 0xA57B09A2
 MANUFACTURER_ID = "YOUPSPACE"
 PRODUCT_ID = "NANO"
-DEFAULT_HARDWARE_MAJOR = 1
-DEFAULT_HARDWARE_MINOR = 1
+# Board revisions the firmware can recognise from the flash chip (kKnownBoards in
+# src/board_hardware.cpp). The build carries a warranty signature for each one, and the
+# firmware writes the revision it detected into OTP, so no revision is ever guessed.
+SUPPORTED_HARDWARE_VERSIONS = ((1, 1), (1, 2))
 
 ANSI_RESET = "\033[0m"
 ANSI_RED = "\033[31m"
@@ -268,7 +270,7 @@ def get_required_firmware_tag_info():
     return described
 
 
-def validate_required_build_values(firmware_tag_info, version, production_date, production_second, hardware_major, hardware_minor, initial_firmware):
+def validate_required_build_values(firmware_tag_info, version, production_date, production_second, hardware_versions, initial_firmware):
     if firmware_tag_info is None or not firmware_tag_info.get("tag"):
         raise RuntimeError("FATAL: Firmware git tag is required.")
     if not version:
@@ -277,8 +279,8 @@ def validate_required_build_values(firmware_tag_info, version, production_date, 
         raise RuntimeError("FATAL: Production date must be present in HH-MM-DD-MM-YYYY format.")
     if production_second is None or production_second < 0 or production_second > 59:
         raise RuntimeError("FATAL: Production second must be present in range 0..59.")
-    if hardware_major is None or hardware_minor is None:
-        raise RuntimeError("FATAL: Hardware version is required.")
+    if not hardware_versions or any(not (0 <= part <= 0xFF) for version_pair in hardware_versions for part in version_pair):
+        raise RuntimeError("FATAL: At least one supported hardware version (uint8 major.minor) is required.")
     if any(part is None for part in initial_firmware) or len(initial_firmware) != 3:
         raise RuntimeError("FATAL: Initial firmware version array is required.")
 
@@ -833,21 +835,23 @@ def save_pending_serial_record(record):
     PENDING_SERIAL_PATH.write_text(json.dumps(record, indent=2, sort_keys=True), encoding="utf-8")
 
 
-def build_pending_serial_context(version, hardware_major, hardware_minor, initial_firmware, key_mode):
+def format_hardware_versions(hardware_versions):
+    return ",".join(f"{major}.{minor}" for major, minor in hardware_versions)
+
+
+def build_pending_serial_context(version, hardware_versions, initial_firmware, key_mode):
     return {
         "version": version,
-        "hardware_major": hardware_major,
-        "hardware_minor": hardware_minor,
+        "hardware_versions": format_hardware_versions(hardware_versions),
         "initial_firmware": list(initial_firmware),
         "key_mode": key_mode,
     }
 
 
-def has_reusable_pending_serial(version, hardware_major, hardware_minor, initial_firmware, key_mode):
+def has_reusable_pending_serial(version, hardware_versions, initial_firmware, key_mode):
     pending_context = build_pending_serial_context(
         version,
-        hardware_major,
-        hardware_minor,
+        hardware_versions,
         initial_firmware,
         key_mode,
     )
@@ -867,12 +871,11 @@ def has_reusable_pending_serial(version, hardware_major, hardware_minor, initial
     return existing_context == pending_context
 
 
-def assign_unique_serial_number(version, hardware_major, hardware_minor, initial_firmware, key_mode):
+def assign_unique_serial_number(version, hardware_versions, initial_firmware, key_mode):
     registered_serials = load_registered_serials()
     pending_context = build_pending_serial_context(
         version,
-        hardware_major,
-        hardware_minor,
+        hardware_versions,
         initial_firmware,
         key_mode,
     )
@@ -908,9 +911,9 @@ def assign_unique_serial_number(version, hardware_major, hardware_minor, initial
     return pending_record["production_date"], pending_record["production_second"], serial_number
 
 
-def resolve_serial_number_for_build(should_assign_serial, version, hardware_major, hardware_minor, initial_firmware, key_mode):
+def resolve_serial_number_for_build(should_assign_serial, version, hardware_versions, initial_firmware, key_mode):
     if should_assign_serial:
-        return assign_unique_serial_number(version, hardware_major, hardware_minor, initial_firmware, key_mode)
+        return assign_unique_serial_number(version, hardware_versions, initial_firmware, key_mode)
 
     # Build-only runs should never consume manufacturing serial numbers.
     now = datetime.datetime.now()
@@ -947,24 +950,18 @@ def commit_uploaded_serial_number():
     print(color_text(ANSI_GREEN, f"SUCCESS: Uploaded AstroNav serial number recorded.{build_status_suffix(serial_number, key_mode)}"))
 
 
-def get_hardware_version(platformio_env):
-    major = parse_uint32(os.getenv("ASTRONAV_HW_MAJOR"))
-    minor = parse_uint32(os.getenv("ASTRONAV_HW_MINOR"))
-
-    if major is None:
-        major = parse_uint32(get_platformio_option(platformio_env, "custom_hardware_major", ""))
-    if minor is None:
-        minor = parse_uint32(get_platformio_option(platformio_env, "custom_hardware_minor", ""))
-
-    if major is None:
-        major = DEFAULT_HARDWARE_MAJOR
-    if minor is None:
-        minor = DEFAULT_HARDWARE_MINOR
-
-    if major > 0xFF or minor > 0xFF:
-        raise ValueError("Hardware major/minor values must fit in uint8_t.")
-
-    return major, minor
+def get_supported_hardware_versions(platformio_env):
+    # The revision used to come from these settings, with 1.1 as a silent default; that
+    # put 1.1 in the OTP of v1.2 boards. The firmware now detects the revision itself.
+    overrides = [
+        os.getenv("ASTRONAV_HW_MAJOR"),
+        os.getenv("ASTRONAV_HW_MINOR"),
+        get_platformio_option(platformio_env, "custom_hardware_major", ""),
+        get_platformio_option(platformio_env, "custom_hardware_minor", ""),
+    ]
+    if any(str(value or "").strip() for value in overrides):
+        print(color_text(ANSI_YELLOW, "WARNING: ASTRONAV_HW_* / custom_hardware_* are ignored: the firmware detects the board revision from its flash chip."))
+    return SUPPORTED_HARDWARE_VERSIONS
 
 
 def get_secret_key_bytes():
@@ -1058,16 +1055,20 @@ def c_string_literal(value):
     return value.replace("\\", "\\\\").replace('"', '\\"')
 
 
-def generate_header(output_path, version, hardware_major, hardware_minor, production_date, production_second, serial_number, initial_firmware, firmware_ahead_count, firmware_commit_sha, warranty_signature, official_signature):
+def format_signature_table(signature_table):
+    entries = ", ".join(f"{{{major}, {minor}, UINT32_C(0x{signature:08X})}}" for major, minor, signature in signature_table)
+    return "{" + entries + "}"
+
+
+def generate_header(output_path, version, production_date, production_second, serial_number, initial_firmware, firmware_ahead_count, firmware_commit_sha, signature_table, official_signature):
     header_text = f'''#pragma once
 
 #define AUTO_VERSION "{c_string_literal(version)}"
 #define ASTRONAV_BUILD_PRODUCTION_DATE "{production_date}"
 #define ASTRONAV_BUILD_PRODUCTION_SECOND {production_second}
 #define ASTRONAV_BUILD_SERIAL_NUMBER UINT32_C({serial_number})
-#define ASTRONAV_BUILD_WARRANTY_SIGNATURE UINT32_C(0x{warranty_signature:08X})
-#define ASTRONAV_BUILD_HARDWARE_MAJOR {hardware_major}
-#define ASTRONAV_BUILD_HARDWARE_MINOR {hardware_minor}
+// {{major, minor, signature}} for every board revision the firmware can detect.
+#define ASTRONAV_BUILD_WARRANTY_SIGNATURE_TABLE {format_signature_table(signature_table)}
 #define ASTRONAV_BUILD_WARRANTY_SIGNATURE_OFFICIAL {1 if official_signature else 0}
 #define ASTRONAV_BUILD_INITIAL_FIRMWARE_MAJOR {initial_firmware[0]}
 #define ASTRONAV_BUILD_INITIAL_FIRMWARE_MINOR {initial_firmware[1]}
@@ -1165,7 +1166,7 @@ def main(cli_args):
         program_name = f"firmware-{version}"
         platformio_env.Replace(PROGNAME=program_name)
         remove_stale_firmware_artifacts(platformio_env, program_name)
-    hardware_major, hardware_minor = get_hardware_version(platformio_env)
+    hardware_versions = get_supported_hardware_versions(platformio_env)
     initial_firmware = firmware_tag_info["version"]
     now = datetime.datetime.now()
     production_date = now.strftime("%H-%M-%d-%m-%Y")
@@ -1175,8 +1176,7 @@ def main(cli_args):
         version,
         production_date,
         production_second,
-        hardware_major,
-        hardware_minor,
+        hardware_versions,
         initial_firmware,
     )
     key_mode = preview_key_mode()
@@ -1228,7 +1228,7 @@ def main(cli_args):
                 raise RuntimeError("FATAL: Device OTP is nonblank but invalid. Upload stopped; OTP will not be rewritten.")
 
         has_pending = False if UPLOAD_STATUS["otp_preflight_bypass"] else has_reusable_pending_serial(
-            version, hardware_major, hardware_minor, initial_firmware, key_mode
+            version, hardware_versions, initial_firmware, key_mode
         )
         UPLOAD_STATUS["track_serial"] = is_new_board_armed or has_pending
         if is_new_board_armed and key_mode == "dummy":
@@ -1237,8 +1237,7 @@ def main(cli_args):
     production_date, production_second, serial_number = resolve_serial_number_for_build(
         UPLOAD_STATUS["track_serial"],
         version,
-        hardware_major,
-        hardware_minor,
+        hardware_versions,
         initial_firmware,
         key_mode,
     )
@@ -1248,27 +1247,29 @@ def main(cli_args):
     UPLOAD_STATUS["firmware_commit_sha"] = str(firmware_tag_info.get("commit_sha", "0000000"))
     secret_key, official_signature = get_secret_key_bytes()
 
-    payload_without_signature = build_otp_payload(
-        hardware_major,
-        hardware_minor,
-        production_date,
-        production_second,
-        serial_number,
-        initial_firmware,
-    )
-    warranty_signature = calculate_warranty_signature(secret_key, payload_without_signature)
+    signature_table = []
+    for hardware_major, hardware_minor in hardware_versions:
+        payload_without_signature = build_otp_payload(
+            hardware_major,
+            hardware_minor,
+            production_date,
+            production_second,
+            serial_number,
+            initial_firmware,
+        )
+        signature_table.append(
+            (hardware_major, hardware_minor, calculate_warranty_signature(secret_key, payload_without_signature))
+        )
     generate_header(
         output_path,
         version,
-        hardware_major,
-        hardware_minor,
         production_date,
         production_second,
         serial_number,
         initial_firmware,
         int(firmware_tag_info.get("ahead_count", 0)),
         str(firmware_tag_info.get("commit_sha", "0000000")),
-        warranty_signature,
+        signature_table,
         official_signature,
     )
 

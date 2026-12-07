@@ -45,6 +45,7 @@ void writeHowtoText(File &file) {
   file.println("  The pyro also never fires when the barometer is unreliable.");
   file.println("- LED_BRIGHTNESS_PCT: brightness of the status LEDs, 1 to 100. Default 16.");
   file.println("- LED_MODE: which status LEDs are used: BOTH (default), LED1, LED2 or OFF.");
+  file.println("  Nano v1.1 has one LED: every mode except OFF uses it.");
   file.println("  Fewer LEDs or a lower brightness save a little power.");
   file.println("  With OFF there is no status light at all, also not for warnings or faults.");
   file.println();
@@ -100,6 +101,7 @@ void writeSettingsSection(File &file,
   printFloatValue(file, "MIN_PYRO_FIRE_HEIGHT_M", minPyroFireHeightM, 1);
   file.println("; Status LEDs. Lower brightness or fewer LEDs use less power.");
   file.println("; LED_BRIGHTNESS_PCT: 1 to 100. LED_MODE: BOTH, LED1, LED2 or OFF.");
+  file.println("; Nano v1.1 has one LED: every mode except OFF uses it.");
   file.println("; With OFF the board shows no status at all: no armed, warning or fault light.");
   printFloatValue(file, "LED_BRIGHTNESS_PCT", ledBrightnessPct, 0);
   file.printf("LED_MODE=%s\n", ledMode ? ledMode : "BOTH");

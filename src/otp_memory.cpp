@@ -6,6 +6,7 @@
 #include <boot/bootrom_constants.h>
 #include <pico/bootrom.h>
 
+#include "board_hardware.h"
 #include "build_info.h"
 
 namespace {
@@ -78,19 +79,39 @@ void unpackOtpRows(const uint32_t *rows, AstroNav_OTP_Data &data) {
   memcpy(&data, packedBytes, sizeof(data));
 }
 
-AstroNav_OTP_Data buildExpectedOtpData() {
+struct HardwareSignature {
+  uint8_t major;
+  uint8_t minor;
+  uint32_t signature;
+};
+
+// One warranty signature per supported board revision, made by generate_version.py, so
+// the identity written to OTP always carries the revision the firmware detected.
+const HardwareSignature kBuildSignatures[] = ASTRONAV_BUILD_WARRANTY_SIGNATURE_TABLE;
+
+bool findBuildSignature(uint8_t major, uint8_t minor, uint32_t &signature) {
+  for (const HardwareSignature &entry : kBuildSignatures) {
+    if (entry.major == major && entry.minor == minor) {
+      signature = entry.signature;
+      return true;
+    }
+  }
+  return false;
+}
+
+AstroNav_OTP_Data buildExpectedOtpData(const BoardHardware &hardware, uint32_t signature) {
   AstroNav_OTP_Data data = {};
   data.magic_header = kAstroNavMagicHeader;
   memcpy(data.manufacturer_id, "YOUPSPACE", sizeof("YOUPSPACE"));
   memcpy(data.product_id, "NANO", sizeof("NANO"));
-  data.hardware_major = ASTRONAV_BUILD_HARDWARE_MAJOR;
-  data.hardware_minor = ASTRONAV_BUILD_HARDWARE_MINOR;
+  data.hardware_major = hardware.major;
+  data.hardware_minor = hardware.minor;
   memcpy(data.production_date, ASTRONAV_BUILD_PRODUCTION_DATE, sizeof(ASTRONAV_BUILD_PRODUCTION_DATE));
   data.serial_number = ASTRONAV_BUILD_SERIAL_NUMBER;
   data.initial_firmware[0] = ASTRONAV_BUILD_INITIAL_FIRMWARE_MAJOR;
   data.initial_firmware[1] = ASTRONAV_BUILD_INITIAL_FIRMWARE_MINOR;
   data.initial_firmware[2] = ASTRONAV_BUILD_INITIAL_FIRMWARE_PATCH;
-  data.warranty_signature = ASTRONAV_BUILD_WARRANTY_SIGNATURE;
+  data.warranty_signature = signature;
   memset(data.reserved, 0, sizeof(data.reserved));
   data.reserved[kReservedProductionSecondIndex] = static_cast<uint8_t>(ASTRONAV_BUILD_PRODUCTION_SECOND);
   data.reserved[kReservedAheadCountIndex] = static_cast<uint8_t>(ASTRONAV_BUILD_FIRMWARE_AHEAD_COUNT & 0xFF);
@@ -165,8 +186,7 @@ bool isOtpBlank(const AstroNav_OTP_Data &data) {
 }
 
 // Structural validity only. The hardware revision is part of the board's identity, not of
-// this firmware build, so a board programmed as rev 1.1 stays valid when firmware is built
-// for a newer revision; see hardwareMatchesBuild().
+// this firmware build; see hardwareMatchesBoard().
 bool isValidOtpPayload(const AstroNav_OTP_Data &data) {
   return data.magic_header == kAstroNavMagicHeader &&
          memcmp(data.manufacturer_id, "YOUPSPACE\0", sizeof(data.manufacturer_id)) == 0 &&
@@ -181,9 +201,18 @@ bool isValidOtpPayload(const AstroNav_OTP_Data &data) {
            data.reserved[14] == 0 && data.reserved[15] == 0));
 }
 
-bool hardwareMatchesBuild(const AstroNav_OTP_Data &data) {
-  return data.hardware_major == ASTRONAV_BUILD_HARDWARE_MAJOR &&
-         data.hardware_minor == ASTRONAV_BUILD_HARDWARE_MINOR;
+// Whether the revision stored in OTP is the revision detected from the flash chip. Boards
+// provisioned before detection existed can say 1.1 while they are a 1.2: OTP cannot be
+// changed, so the firmware uses the detected revision for features such as the LEDs.
+bool hardwareMatchesBoard(const AstroNav_OTP_Data &data) {
+  const BoardHardware &hardware = getBoardHardware();
+  return hardware.known && data.hardware_major == hardware.major && data.hardware_minor == hardware.minor;
+}
+
+bool signatureMatchesBuild(const AstroNav_OTP_Data &data) {
+  uint32_t signature = 0;
+  return findBuildSignature(data.hardware_major, data.hardware_minor, signature) &&
+         data.warranty_signature == signature;
 }
 
 void readCommitCodeFromReserved(const AstroNav_OTP_Data &data, char *buffer, size_t buffer_size) {
@@ -224,8 +253,8 @@ bool readAstroNavOtpData(AstroNav_OTP_Data &data) {
   otpStatus.blank = isOtpBlank(data);
   otpStatus.has_magic_header = data.magic_header == kAstroNavMagicHeader;
   otpStatus.payload_valid = isValidOtpPayload(data);
-  otpStatus.hardware_matches_build = otpStatus.payload_valid && hardwareMatchesBuild(data);
-  otpStatus.signature_matches_build = otpStatus.has_magic_header && data.warranty_signature == ASTRONAV_BUILD_WARRANTY_SIGNATURE;
+  otpStatus.hardware_matches_build = otpStatus.payload_valid && hardwareMatchesBoard(data);
+  otpStatus.signature_matches_build = otpStatus.has_magic_header && signatureMatchesBuild(data);
   otpStatus.last_error = BOOTROM_OK;
   return true;
 }
@@ -321,7 +350,20 @@ void initializeAstroNavOtp() {
     return;
   }
 
-  AstroNav_OTP_Data expectedData = buildExpectedOtpData();
+  // Never guess the revision: it is written once and can never be corrected.
+  const BoardHardware &hardware = getBoardHardware();
+  uint32_t signature = 0;
+  if (!hardware.known || !findBuildSignature(hardware.major, hardware.minor, signature)) {
+    otpStatus.write_blocked = true;
+    logOtpStatus(hardware.known
+      ? "Board revision has no signature in this build. Refusing to write."
+      : "Board revision unknown (flash chip not recognised). Refusing to write.", BOOTROM_OK);
+    return;
+  }
+
+  Serial.printf("[OTP] Writing identity for detected hardware %u.%u.\n",
+                static_cast<unsigned int>(hardware.major), static_cast<unsigned int>(hardware.minor));
+  AstroNav_OTP_Data expectedData = buildExpectedOtpData(hardware, signature);
   alignas(4) uint32_t rows[kAstroNavOtpRowCount] = {0};
   packOtpRows(expectedData, rows);
 
@@ -373,6 +415,7 @@ void printAstroNavOtpSummary() {
   Serial.printf("[OTP] warranty_signature=0x%08lX\n", static_cast<unsigned long>(data.warranty_signature));
   Serial.printf("[OTP] magic_header_valid=%s\n", data.magic_header == kAstroNavMagicHeader ? "YES" : "NO");
   Serial.printf("[OTP] payload_valid=%s\n", otpStatus.payload_valid ? "YES" : "NO");
+  Serial.printf("[OTP] hardware_matches_board=%s\n", otpStatus.hardware_matches_build ? "YES" : "NO");
   Serial.printf("[OTP] hardware_matches_build=%s\n", otpStatus.hardware_matches_build ? "YES" : "NO");
   Serial.printf("[OTP] blank=%s\n", otpStatus.blank ? "YES" : "NO");
   Serial.printf("[OTP] write_blocked=%s\n", otpStatus.write_blocked ? "YES" : "NO");

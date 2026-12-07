@@ -44,10 +44,35 @@ The program assumes:
 
 - MCU platform: Raspberry Pi Pico 2 / RP2350 running the Arduino framework under PlatformIO.
 - SPI bus is used for the IMU and BMP581.
-- Two chained WS2812 status LEDs are attached; both show the same colour. A board with one LED also works.
+- One WS2812 status LED (v1.1) or two chained ones (v1.2); see Board revisions.
 - GPIO27 is connected to an input-voltage sense divider.
 - GPIO1 is a pyro output that must be held low.
 - GPIO2 and GPIO3 are servo outputs that must be held low.
+
+## Board revisions
+
+The firmware recognises the board revision at startup from the flash chip, before USB and the
+filesystem start ([src/flash_identity.cpp](src/flash_identity.cpp),
+[src/board_hardware.cpp](src/board_hardware.cpp)). Both chips report the same JEDEC ID
+(`EF 40 16`), so the factory SFDP data decides:
+
+| Revision | Flash chip | SFDP revision | Basic table | Status LEDs |
+| --- | --- | --- | --- | --- |
+| Nano v1.1 | W25Q32JVUUIQ | 1.05 | 16 DWORDs | 1 |
+| Nano v1.2 | W25Q32RVXHJQ | 1.10 | 23 DWORDs | 2 |
+
+- The detected revision sets the number of status LEDs. An unknown chip drives two LEDs, which is
+  harmless on a board with one.
+- A new board gets the detected revision in OTP. `generate_version.py` signs every revision in
+  `SUPPORTED_HARDWARE_VERSIONS`, and the firmware writes the one it detected with its signature.
+  On an unknown chip the firmware refuses to write OTP rather than guess: the revision can never be
+  corrected afterwards.
+- Boards provisioned before detection existed may say 1.1 in OTP while they are a 1.2. Features use
+  the detected revision, never the OTP field. `Settings.ini` `[otp]` shows `BOARD_HARDWARE` (detected)
+  and `OTP_HARDWARE_MATCHES_BUILD` (TRUE when OTP and detected revision agree).
+- New revision: add a row to `kKnownBoards` (values from `DUMP_FLASH_ID`) and to
+  `SUPPORTED_HARDWARE_VERSIONS`. If two revisions share a flash chip, this detection cannot tell them
+  apart and needs another signal.
 
 ## Pin Map
 
@@ -58,7 +83,7 @@ The program assumes:
 - GPIO7: MOSI
 - GPIO9: IMU chip select
 - GPIO12: BMP581 chip select
-- GPIO0: WS2812 status LEDs (two, chained)
+- GPIO0: WS2812 status LED(s): one on v1.1, two chained on v1.2
 
 ### Additional control pins
 

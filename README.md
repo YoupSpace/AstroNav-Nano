@@ -39,7 +39,7 @@ This repository holds the **firmware**. The hardware design files (schematic, PC
 | Power draw | about 27 mA through a linear 3.3 V regulator (about 0.1 W on 1S) |
 | Logging | 20 samples/s: acceleration, rotation, temperature, pressure, altitude, vertical speed |
 | Storage | 2 MB flash: about 12 typical 60-second flights |
-| Outputs | 1 pyro channel, 2 RGB status LEDs |
+| Outputs | 1 pyro channel, RGB status LEDs: 1 on v1.1, 2 on v1.2 |
 | Expansion | GPIO 2 and GPIO 3 (UART, I²C, PWM) |
 | USB | Serial and mass storage, no drivers needed |
 
@@ -107,7 +107,7 @@ precisely, but they never block an event. See [Configuration](https://wiki.youps
 
 Breathing = waiting on the ground, solid = in flight, blinking = needs your attention.
 
-Both LEDs show the same colour. In `Settings.ini` you can lower the brightness (`LED_BRIGHTNESS_PCT`) or use one LED or none (`LED_MODE`) to save power.
+On a v1.2 both LEDs show the same colour. The firmware recognises the board revision from its flash chip. In `Settings.ini` you can lower the brightness (`LED_BRIGHTNESS_PCT`) or use one LED or none (`LED_MODE`) to save power.
 
 | State | LED |
 | --- | --- |

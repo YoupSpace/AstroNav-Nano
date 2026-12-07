@@ -12,6 +12,7 @@
 #include "attitude.h"
 #include "otp_memory.h"
 #include "flash_identity.h"
+#include "board_hardware.h"
 #include "usb_info_files.h"
 #include "build_info.h"
 
@@ -1326,6 +1327,17 @@ void persistDeviceProfile() {
   infoFile.println("[otp]");
   infoFile.printf("OTP_READ_OK=%s\n", otpReadable ? "TRUE" : "FALSE");
   infoFile.printf("OTP_PAYLOAD_VALID=%s\n", otpStatus.payload_valid ? "TRUE" : "FALSE");
+  {
+    const BoardHardware &hardware = getBoardHardware();
+    if (hardware.known) {
+      infoFile.printf("BOARD_HARDWARE=%u.%u\n", static_cast<unsigned int>(hardware.major), static_cast<unsigned int>(hardware.minor));
+    } else {
+      infoFile.println("BOARD_HARDWARE=unknown");
+    }
+    infoFile.printf("BOARD_FLASH_CHIP=%s\n", hardware.flashChip);
+  }
+  // Kept under its old name for existing readers: TRUE when the revision in OTP is the
+  // revision detected from the flash chip.
   infoFile.printf("OTP_HARDWARE_MATCHES_BUILD=%s\n", otpStatus.hardware_matches_build ? "TRUE" : "FALSE");
   infoFile.printf("OTP_BLANK=%s\n", otpStatus.blank ? "TRUE" : "FALSE");
   infoFile.printf("OTP_WRITE_BLOCKED=%s\n", otpStatus.write_blocked ? "TRUE" : "FALSE");
@@ -2481,10 +2493,15 @@ void setStatusLED(uint8_t r, uint8_t g, uint8_t b) {
                              static_cast<uint8_t>((g * level) / 255u),
                              static_cast<uint8_t>((b * level) / 255u));
   LedMode mode = flightSettings.ledMode;
-  bool led1On = (mode == LedMode::Both || mode == LedMode::Led1);
-  bool led2On = (mode == LedMode::Both || mode == LedMode::Led2);
-  led.setPixelColor(0, led1On ? color : 0);
-  led.setPixelColor(1, led2On ? color : 0);
+  if (led.numPixels() < 2) {
+    // One LED (v1.1): every mode except OFF uses it, so LED2 does not leave the board dark.
+    led.setPixelColor(0, mode == LedMode::Off ? 0 : color);
+  } else {
+    bool led1On = (mode == LedMode::Both || mode == LedMode::Led1);
+    bool led2On = (mode == LedMode::Both || mode == LedMode::Led2);
+    led.setPixelColor(0, led1On ? color : 0);
+    led.setPixelColor(1, led2On ? color : 0);
+  }
   led.show();
 }
 
@@ -3275,8 +3292,11 @@ void setup() {
   // Before the USB drive, the filesystem and the flight logic start: reading the flash
   // chip's ID briefly stops execute-in-place.
   readFlashIdentityAtStartup();
+  detectBoardHardwareAtStartup();
 
   Serial.begin(115200);
+  // Only drive the LEDs this revision has: v1.1 has one, v1.2 two.
+  led.updateLength(getBoardHardware().statusLedCount);
   led.begin();
   // Brightness is applied in setStatusLED() from LED_BRIGHTNESS_PCT in Settings.ini.
   setStatusLED(0, 0, 0);
@@ -3297,6 +3317,17 @@ void setup() {
   Serial.println("  AstroNav flight firmware");
   Serial.println("=============================================");
   Serial.printf("[BOOT] firmware=%s reset_reason=%s\n", AUTO_VERSION, resetReasonText());
+  {
+    const BoardHardware &hardware = getBoardHardware();
+    if (hardware.known) {
+      Serial.printf("[BOOT] hardware=%u.%u flash=%s status_leds=%u\n",
+                    static_cast<unsigned int>(hardware.major), static_cast<unsigned int>(hardware.minor),
+                    hardware.flashChip, static_cast<unsigned int>(hardware.statusLedCount));
+    } else {
+      Serial.printf("[BOOT] hardware=unknown status_leds=%u (flash chip not recognised, see DUMP_FLASH_ID)\n",
+                    static_cast<unsigned int>(hardware.statusLedCount));
+    }
+  }
 
   initializeAstroNavOtp();
   printAstroNavOtpSummary();
