@@ -38,7 +38,7 @@ This repository holds the **firmware**. The hardware design files (schematic, PC
 | Power | 1S or 2S LiPo, or 5 V USB, with reverse polarity protection |
 | Power draw | about 27 mA through a linear 3.3 V regulator (about 0.1 W on 1S) |
 | Logging | 20 samples/s: acceleration, rotation, temperature, pressure, altitude, vertical speed |
-| Storage | 2 MB flash: about 12 typical 60-second flights |
+| Storage | 2 MB flash: about 8 typical 60-second flights |
 | Outputs | 1 pyro channel, RGB status LEDs: 1 on v1.1, 2 on v1.2 |
 | Expansion | GPIO 2 and GPIO 3 (UART, I²C, PWM) |
 | USB | Serial and mass storage, no drivers needed |
