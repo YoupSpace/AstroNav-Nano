@@ -234,6 +234,12 @@ static constexpr uint8_t SAMPLE_FLAG_ATT_LEVELLED = 0x08;   // attitude set from
 static constexpr uint8_t SAMPLE_FLAG_ATT_UP_NEG = 0x10;     // board X pointed down on the pad
 static constexpr float ATTITUDE_LOG_Q_SCALE = 32767.0f;
 
+// Which of the two chained status LEDs are used. LED1 is the first LED in the chain.
+enum class LedMode : uint8_t { Both, Led1, Led2, Off };
+
+// 16% of full brightness: the level the board always used (40 of 255).
+static constexpr float LED_BRIGHTNESS_DEFAULT_PCT = 16.0f;
+
 struct FlightSettings {
   float estimatedHeightM = 120.0f;
   float estimatedSpeedMps = 35.0f;
@@ -242,6 +248,8 @@ struct FlightSettings {
   float launchThresholdG = 1.35f;
   bool firePyroAtApogee = true;
   float minPyroFireHeightM = 5.0f;
+  float ledBrightnessPct = LED_BRIGHTNESS_DEFAULT_PCT;
+  LedMode ledMode = LedMode::Both;
 };
 
 struct DeviceProfile {
@@ -748,6 +756,8 @@ void makeDefaultFlightSettings() {
   flightSettings.launchThresholdG = 1.35f;
   flightSettings.firePyroAtApogee = true;
   flightSettings.minPyroFireHeightM = MIN_PYRO_FIRE_HEIGHT_FLOOR_M;
+  flightSettings.ledBrightnessPct = LED_BRIGHTNESS_DEFAULT_PCT;
+  flightSettings.ledMode = LedMode::Both;
   applyFlightSettings();
 }
 
@@ -835,6 +845,33 @@ bool parseStrictBoolValue(const char *text, bool &out) {
       strcasecmp(text, "NO") == 0 || strcasecmp(text, "OFF") == 0) {
     out = false;
     return true;
+  }
+  return false;
+}
+
+const char *ledModeName(LedMode mode) {
+  switch (mode) {
+    case LedMode::Led1: return "LED1";
+    case LedMode::Led2: return "LED2";
+    case LedMode::Off: return "OFF";
+    case LedMode::Both:
+    default: return "BOTH";
+  }
+}
+
+bool parseLedMode(const char *text, LedMode &out) {
+  if (!text) {
+    return false;
+  }
+  while (*text == ' ' || *text == '\t') {
+    text++;
+  }
+  const LedMode modes[] = {LedMode::Both, LedMode::Led1, LedMode::Led2, LedMode::Off};
+  for (LedMode mode : modes) {
+    if (strcasecmp(text, ledModeName(mode)) == 0) {
+      out = mode;
+      return true;
+    }
   }
   return false;
 }
@@ -933,8 +970,10 @@ bool loadFlightSettings() {
     {"SPEED_MARGIN_MPS", &flightSettings.speedMarginMps, 0.0f, 3000.0f, false},
     {"LAUNCH_THRESHOLD_G", &flightSettings.launchThresholdG, 1.15f, 4.0f, false},
     {"MIN_PYRO_FIRE_HEIGHT_M", &flightSettings.minPyroFireHeightM, MIN_PYRO_FIRE_HEIGHT_FLOOR_M, 10000.0f, false},
+    {"LED_BRIGHTNESS_PCT", &flightSettings.ledBrightnessPct, 1.0f, 100.0f, false},
   };
   bool firePyroAtApogeeLoaded = false;
+  bool ledModeLoaded = false;
   char currentSection[32] = {0};
   char line[128];
 
@@ -984,6 +1023,19 @@ bool loadFlightSettings() {
         settingsDirty = true;
       }
     }
+
+    if (!matched && readSettingLine(line, "LED_MODE", value, sizeof(value))) {
+      ledModeLoaded = true;
+      LedMode parsed = LedMode::Both;
+      if (parseLedMode(value, parsed)) {
+        flightSettings.ledMode = parsed;
+      } else {
+        // Unrecognized text: keep both LEDs on, so the board status stays visible.
+        Serial.printf("[SETTINGS] Invalid LED_MODE='%s' (allowed BOTH, LED1, LED2, OFF). Using BOTH.\n", value);
+        flightSettings.ledMode = LedMode::Both;
+        settingsDirty = true;
+      }
+    }
   }
 
   settingsFile.close();
@@ -993,7 +1045,7 @@ bool loadFlightSettings() {
       settingsDirty = true;
     }
   }
-  if (!firePyroAtApogeeLoaded) {
+  if (!firePyroAtApogeeLoaded || !ledModeLoaded) {
     settingsDirty = true;
   }
 
@@ -1250,7 +1302,9 @@ void persistDeviceProfile() {
                                     flightSettings.speedMarginMps,
                                     flightSettings.launchThresholdG,
                                     flightSettings.firePyroAtApogee,
-                                    flightSettings.minPyroFireHeightM);
+                                    flightSettings.minPyroFireHeightM,
+                                    flightSettings.ledBrightnessPct,
+                                    ledModeName(flightSettings.ledMode));
   infoFile.println();
   infoFile.println("[profile]");
   writeProfileFieldLine(infoFile, "MAGIC", "50455246");
@@ -2411,8 +2465,19 @@ void flushMissionLogToFlash() {
   missionLogFlushed = true;
 }
 
+// Applies LED_BRIGHTNESS_PCT and LED_MODE from Settings.ini. A LED that is switched off
+// gets black, which stops the current through its red, green and blue parts.
 void setStatusLED(uint8_t r, uint8_t g, uint8_t b) {
-  led.fill(led.Color(r, g, b));
+  float pct = clampFloat(flightSettings.ledBrightnessPct, 1.0f, 100.0f);
+  uint16_t level = static_cast<uint16_t>(pct * 2.55f + 0.5f);
+  uint32_t color = led.Color(static_cast<uint8_t>((r * level) / 255u),
+                             static_cast<uint8_t>((g * level) / 255u),
+                             static_cast<uint8_t>((b * level) / 255u));
+  LedMode mode = flightSettings.ledMode;
+  bool led1On = (mode == LedMode::Both || mode == LedMode::Led1);
+  bool led2On = (mode == LedMode::Both || mode == LedMode::Led2);
+  led.setPixelColor(0, led1On ? color : 0);
+  led.setPixelColor(1, led2On ? color : 0);
   led.show();
 }
 
@@ -3202,7 +3267,7 @@ void setup() {
 
   Serial.begin(115200);
   led.begin();
-  led.setBrightness(40);
+  // Brightness is applied in setStatusLED() from LED_BRIGHTNESS_PCT in Settings.ini.
   setStatusLED(0, 0, 0);
   analogReadResolution(12);
 

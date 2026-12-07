@@ -44,6 +44,9 @@ Current Settings.ini keys
   - SPEED_MARGIN_MPS = float, extra speed margin in meters per second
   - LAUNCH_THRESHOLD_G = float, launch confirmation acceleration threshold in g
   - FIRE_PYRO_APOGEE = boolean, TRUE or FALSE, enables apogee pyro firing when TRUE
+  - MIN_PYRO_FIRE_HEIGHT_M = float, minimum climb above the launch point before the pyro may fire, 5.0 or higher
+  - LED_BRIGHTNESS_PCT = float, status LED brightness in percent, 1 to 100, default 16
+  - LED_MODE = BOTH, LED1, LED2 or OFF, which status LEDs are used, default BOTH
 - [profile]
   - MAGIC = 32-bit hex, expected value 50455246
   - VERSION = integer, expected value 1

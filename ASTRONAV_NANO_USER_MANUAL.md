@@ -93,6 +93,8 @@ The board enters USB mass-storage mode only when it classifies its input as USB 
 | `LAUNCH_THRESHOLD_G` | Acceleration threshold used to confirm launch. | `1.35` |
 | `FIRE_PYRO_APOGEE` | Allows (`TRUE`) or blocks (`FALSE`) the automatic apogee pyro pulse. | `TRUE` |
 | `MIN_PYRO_FIRE_HEIGHT_M` | The pyro never fires unless the rocket climbed at least this many metres above the launch point. You can raise it, but not below `5.0`: a lower value is rejected and the default is kept. | `5.0` (minimum) |
+| `LED_BRIGHTNESS_PCT` | Brightness of the status LEDs, `1` to `100` percent. | `16` |
+| `LED_MODE` | Which status LEDs are used: `BOTH`, `LED1` (first LED in the chain), `LED2` or `OFF`. | `BOTH` |
 
 The estimate and margin settings are a **baseline**, not a limit: accurate values let the flight controller react faster and more precisely, but apogee and landing are still detected when the real flight is much lower or much higher than estimated.
 
@@ -105,6 +107,8 @@ Recommended beginner procedure:
 3. Save the file.
 4. Safely eject the drive in Windows.
 5. Reconnect over USB and confirm that the values are still present.
+
+`LED_BRIGHTNESS_PCT` and `LED_MODE` save a little power: each lit LED draws a few milliamps at the default brightness. With `LED_MODE=OFF` the board shows no status at all, also not that it is armed or that something is wrong, so check its state over USB or serial before you fly. An unrecognized `LED_MODE` value is treated as `BOTH`.
 
 `FIRE_PYRO_APOGEE=FALSE` is useful for sensor and detection tests: apogee can still be detected and logged, but the automatic pyro pulse is blocked. It is not a substitute for physically safe wiring.
 

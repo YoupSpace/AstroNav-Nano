@@ -107,6 +107,8 @@ precisely, but they never block an event. See [Configuration](https://wiki.youps
 
 Breathing = waiting on the ground, solid = in flight, blinking = needs your attention.
 
+Both LEDs show the same colour. In `Settings.ini` you can lower the brightness (`LED_BRIGHTNESS_PCT`) or use one LED or none (`LED_MODE`) to save power.
+
 | State | LED |
 | --- | --- |
 | Booting | white, breathing (about 2 s) |

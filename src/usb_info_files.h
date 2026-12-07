@@ -14,7 +14,9 @@ void writeSettingsSection(File &file,
 					   float speedMarginMps,
 						   float launchThresholdG,
 						   bool firePyroAtApogee,
-						   float minPyroFireHeightM);
+						   float minPyroFireHeightM,
+						   float ledBrightnessPct,
+						   const char *ledMode);
 void writeDebugSection(File &file,
 				  const char *faultReason,
 				  bool coreTickOk,

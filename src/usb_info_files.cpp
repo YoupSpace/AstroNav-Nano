@@ -43,6 +43,10 @@ void writeHowtoText(File &file) {
   file.println("  this many meters above the launch point. Default and minimum: 5.");
   file.println("  You can raise it, but not lower it: a value below 5 is rejected and 5 is kept.");
   file.println("  The pyro also never fires when the barometer is unreliable.");
+  file.println("- LED_BRIGHTNESS_PCT: brightness of the status LEDs, 1 to 100. Default 16.");
+  file.println("- LED_MODE: which status LEDs are used: BOTH (default), LED1, LED2 or OFF.");
+  file.println("  Fewer LEDs or a lower brightness save a little power.");
+  file.println("  With OFF there is no status light at all, also not for warnings or faults.");
   file.println();
   file.println("How to edit Settings.ini:");
   file.println("1. Open Settings.ini in a text editor.");
@@ -78,7 +82,9 @@ void writeSettingsSection(File &file,
              float speedMarginMps,
              float launchThresholdG,
              bool firePyroAtApogee,
-             float minPyroFireHeightM) {
+             float minPyroFireHeightM,
+             float ledBrightnessPct,
+             const char *ledMode) {
   file.println("[settings]");
   file.println("; AstroNav Nano flight settings");
   file.println("; Edit the values below, then save the file.");
@@ -90,8 +96,13 @@ void writeSettingsSection(File &file,
   printFloatValue(file, "LAUNCH_THRESHOLD_G", launchThresholdG, 2);
   file.printf("FIRE_PYRO_APOGEE=%s\n", firePyroAtApogee ? "TRUE" : "FALSE");
   file.println("; DANGEROUS SETTING: the pyro never fires below this height above the launch point.");
-  file.println("; It protects people handling an armed board on the ground. 0 disables the protection.");
+  file.println("; It protects people handling an armed board on the ground. Minimum 5: a lower value is rejected.");
   printFloatValue(file, "MIN_PYRO_FIRE_HEIGHT_M", minPyroFireHeightM, 1);
+  file.println("; Status LEDs. Lower brightness or fewer LEDs use less power.");
+  file.println("; LED_BRIGHTNESS_PCT: 1 to 100. LED_MODE: BOTH, LED1, LED2 or OFF.");
+  file.println("; With OFF the board shows no status at all: no armed, warning or fault light.");
+  printFloatValue(file, "LED_BRIGHTNESS_PCT", ledBrightnessPct, 0);
+  file.printf("LED_MODE=%s\n", ledMode ? ledMode : "BOTH");
 }
 
 void writeDebugSection(File &file,
