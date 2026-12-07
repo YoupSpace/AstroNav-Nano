@@ -977,6 +977,42 @@ def get_secret_key_bytes():
     return b"OPEN_SOURCE_DUMMY_WARRANTY_KEY", False
 
 
+def ask_yes_no(question):
+    """Ask on the terminal. Returns False when no answer can be given (no terminal)."""
+    print(question, flush=True)
+    try:
+        answer = input("[y/N] > ")
+    except (EOFError, OSError, RuntimeError):
+        print(color_text(ANSI_YELLOW, "No answer possible: this build has no interactive terminal."))
+        return False
+    return answer.strip().lower() in ("y", "yes", "j", "ja")
+
+
+def confirm_dummy_key_provisioning():
+    """Stop before a new board is burned with the dummy warranty key, unless the user says yes.
+
+    The OTP identity, including the warranty signature, can never be changed after it is
+    written. Without the factory key the board permanently gets an unofficial signature.
+    """
+    if parse_bool_env("ASTRONAV_ALLOW_DUMMY_KEY"):
+        print(color_text(ANSI_YELLOW, "WARNING: ASTRONAV_ALLOW_DUMMY_KEY=1: provisioning this new board with the dummy warranty key."))
+        return
+
+    print(color_text(ANSI_RED,
+        "WARNING: The factory warranty key was not found, and this is a new board.\n"
+        f"  Expected key file: {SECRET_KEY_PATH}\n"
+        "  If you continue, this board gets its serial number and a DUMMY warranty signature\n"
+        "  in OTP. OTP is permanent: this can never be fixed later, not even with the key."))
+    if ask_yes_no("Continue and permanently provision this board WITHOUT the factory key?"):
+        print(color_text(ANSI_YELLOW, "WARNING: Continuing with the dummy warranty key, as confirmed."))
+        return
+    raise RuntimeError(
+        "FATAL: Upload stopped before anything was written: the factory warranty key is missing. "
+        f"Put warranty_key.txt in {SECRETS_ROOT} and upload again. "
+        "Set ASTRONAV_ALLOW_DUMMY_KEY=1 to provision with the dummy key without being asked."
+    )
+
+
 def preview_key_mode():
     if not SECRET_KEY_PATH.exists():
         return "dummy"
@@ -1192,6 +1228,8 @@ def main(cli_args):
             version, hardware_major, hardware_minor, initial_firmware, key_mode
         )
         UPLOAD_STATUS["track_serial"] = is_new_board_armed or has_pending
+        if is_new_board_armed and key_mode == "dummy":
+            confirm_dummy_key_provisioning()
 
     production_date, production_second, serial_number = resolve_serial_number_for_build(
         UPLOAD_STATUS["track_serial"],
