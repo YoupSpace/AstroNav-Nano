@@ -15,16 +15,16 @@ struct KnownBoard {
 // 58% of the light of one WS2812C-2020 (green 180 vs 320 mcd, red 75 vs 130, blue 37.5 vs 60),
 // so two of them give about 1.15 times as much: 1 / 1.15 = 0.87.
 const KnownBoard kKnownBoards[] = {
-  {0x05, 0x10, {true, 1, 1, 1, 1.0f, "W25Q32JV"}},
-  {0x0A, 0x17, {true, 1, 2, 2, 0.87f, "W25Q32RV"}},
+  {0x05, 0x10, {true, 1, 1, 1, 1.0f, "W25Q32JV", false}},
+  {0x0A, 0x17, {true, 1, 2, 2, 0.87f, "W25Q32RV", true}},
 };
 
-BoardHardware detectedHardware = {false, 0, 0, kUnknownBoardStatusLedCount, kUnknownBoardLedBrightnessScale, "unknown"};
+BoardHardware detectedHardware = {false, 0, 0, kUnknownBoardStatusLedCount, kUnknownBoardLedBrightnessScale, "unknown", false};
 
 }
 
 BoardHardware detectBoardHardware(const FlashIdentity &flash) {
-  BoardHardware unknown = {false, 0, 0, kUnknownBoardStatusLedCount, kUnknownBoardLedBrightnessScale, "unknown"};
+  BoardHardware unknown = {false, 0, 0, kUnknownBoardStatusLedCount, kUnknownBoardLedBrightnessScale, "unknown", false};
   const uint8_t *header = flash.sfdp_header;
   bool winbond32Mbit = flash.read_ok && flash.jedec[0] == 0xEF && flash.jedec[1] == 0x40 && flash.jedec[2] == 0x16;
   bool sfdpValid = header[0] == 'S' && header[1] == 'F' && header[2] == 'D' && header[3] == 'P';

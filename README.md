@@ -36,11 +36,11 @@ This repository holds the **firmware**. The hardware design files (schematic, PC
 | IMU | ICM-45686 (accelerometer + gyroscope, up to 32 G) |
 | Barometer | BMP581 |
 | Power | 1S or 2S LiPo, or 5 V USB, with reverse polarity protection |
-| Power draw | about 27 mA through a linear 3.3 V regulator (about 0.1 W on 1S) |
+| Power draw | under 20 mA on v1.2, through a linear 3.3 V regulator (about 0.07 W on 1S, 0.13 W on a full 2S) |
 | Logging | 20 samples/s: acceleration, rotation, temperature, pressure, altitude, vertical speed |
 | Storage | 2 MB flash: about 8 typical 60-second flights |
 | Outputs | 1 pyro channel, RGB status LEDs: 1 on v1.1, 2 on v1.2 |
-| Expansion | GPIO 2 and GPIO 3 (UART, I²C, PWM) |
+| Expansion | GPIO 2 and GPIO 3 (UART, I²C, PWM). v1.2 adds a third free pad, GPIO 19, for your own use or an optional piezo buzzer |
 | USB | Serial and mass storage, no drivers needed |
 
 ## The ecosystem
