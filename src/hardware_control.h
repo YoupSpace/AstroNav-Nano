@@ -84,6 +84,7 @@ constexpr uint8_t PIN_CS_BMP = 12;
 constexpr uint8_t PIN_PYRO = 1;
 constexpr uint8_t PIN_SERVO_1 = 2;
 constexpr uint8_t PIN_SERVO_2 = 3;
+constexpr uint8_t PIN_BUZZER = 19;  // Nano v1.2 only (BoardHardware::hasBuzzerPad)
 constexpr uint8_t PIN_VIN_SENSE = 27;
 constexpr uint8_t WS2812_PIN = 0;
 // Two WS2812 status LEDs, chained on WS2812_PIN. Both always show the same colour. On a board

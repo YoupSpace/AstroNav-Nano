@@ -17,6 +17,8 @@ struct BoardHardware {
   // on. Nano v1.1 (one LED) is the reference.
   float ledBrightnessScale;
   const char *flashChip;
+  // Nano v1.2 has a free solder pad on GPIO 19, for example for an optional passive piezo buzzer.
+  bool hasBuzzerPad;
 };
 
 // Status LEDs driven when the revision is unknown. Data for a LED that is not fitted is

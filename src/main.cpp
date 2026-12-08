@@ -342,6 +342,24 @@ float baroTestMinC = 0.0f;
 float baroTestMaxC = 0.0f;
 float baroTestMinPt = 0.0f;
 float baroTestMaxPt = 0.0f;
+// TEMPTEST (debug, read-only): prints the processor and board temperature every 5 s for
+// 35 min in Idle. Sending it again stops it.
+static constexpr uint32_t TEMP_TEST_DURATION_MS = 35UL * 60UL * 1000UL;
+static constexpr uint32_t TEMP_TEST_PRINT_MS = 5000;
+bool tempTestActive = false;
+uint32_t tempTestStartMs = 0;
+uint32_t tempTestLastPrintMs = 0;
+float tempTestMcuSum = 0.0f;
+uint32_t tempTestMcuCount = 0;
+// BUZZERTEST (Nano v1.2): three 4 kHz beeps, then a tone rising from 1 to 5 kHz.
+static constexpr uint32_t BUZZER_TEST_BEEP_PERIOD_MS = 400;
+static constexpr uint32_t BUZZER_TEST_BEEP_ON_MS = 200;
+static constexpr uint32_t BUZZER_TEST_BEEPS_MS = 3 * BUZZER_TEST_BEEP_PERIOD_MS;
+static constexpr uint32_t BUZZER_TEST_SWEEP_MS = 2000;
+static constexpr uint32_t BUZZER_TEST_BEEP_HZ = 4000;
+bool buzzerTestActive = false;
+uint32_t buzzerTestStartMs = 0;
+uint32_t buzzerTestHz = 0;
 
 float currentVinVoltage = 0.0f;
 float currentAx = 0.0f;
@@ -2093,6 +2111,78 @@ void updateBaroTest(bool baroOk, uint32_t now) {
   }
 }
 
+// TEMPTEST: one processor temperature reading per 20 Hz sample (about 1 ms), averaged over
+// the 5 s between two lines because a single ADC step is about 0.5 C.
+void updateTempTest(bool baroOk, uint32_t now) {
+  if (!tempTestActive) {
+    return;
+  }
+  if (flightState != FlightState::Idle || missionStarted) {
+    tempTestActive = false;
+    Serial.printf("[TEMPTEST] Cancelled: board left idle (state=%s).\n", stateText(flightState));
+    return;
+  }
+  tempTestMcuSum += analogReadTemp();
+  tempTestMcuCount++;
+  // Signed: the command can start the test after loop() captured `now`.
+  if (static_cast<int32_t>(now - tempTestLastPrintMs) < static_cast<int32_t>(TEMP_TEST_PRINT_MS)) {
+    return;
+  }
+  tempTestLastPrintMs = now;
+  Serial.printf("[TEMPTEST] t=%lu uptime_s=%lu mcu_c=%.1f board_c=%.2f baro=%s vin_v=%.2f\n",
+                static_cast<unsigned long>((now - tempTestStartMs) / 1000UL),
+                static_cast<unsigned long>(now / 1000UL),
+                tempTestMcuSum / static_cast<float>(tempTestMcuCount),
+                currentTemperature, baroOk ? "OK" : "FAIL", currentVinVoltage);
+  tempTestMcuSum = 0.0f;
+  tempTestMcuCount = 0;
+  if (now - tempTestStartMs >= TEMP_TEST_DURATION_MS) {
+    tempTestActive = false;
+    Serial.println("[TEMPTEST] Done.");
+  }
+}
+
+// Plays a tone on the v1.2 buzzer pad; 0 Hz stops it and holds the pad low. tone() uses PIO,
+// because GPIO 19 shares its PWM slice with the servo outputs GPIO 2 and 3.
+void setBuzzerTone(uint32_t hz) {
+  if (!getBoardHardware().hasBuzzerPad || hz == buzzerTestHz) {
+    return;
+  }
+  buzzerTestHz = hz;
+  if (hz > 0) {
+    tone(PIN_BUZZER, hz);
+    return;
+  }
+  noTone(PIN_BUZZER);
+  pinMode(PIN_BUZZER, OUTPUT);
+  digitalWrite(PIN_BUZZER, LOW);
+}
+
+// BUZZERTEST: runs from the 20 Hz sample, so it never blocks the loop.
+void updateBuzzerTest(uint32_t now) {
+  if (!buzzerTestActive) {
+    return;
+  }
+  if (flightState != FlightState::Idle || missionStarted) {
+    buzzerTestActive = false;
+    setBuzzerTone(0);
+    Serial.printf("[BUZZERTEST] Cancelled: board left idle (state=%s).\n", stateText(flightState));
+    return;
+  }
+  // The command can start the test after loop() captured `now`.
+  int32_t elapsed = static_cast<int32_t>(now - buzzerTestStartMs);
+  uint32_t t = elapsed > 0 ? static_cast<uint32_t>(elapsed) : 0;
+  if (t < BUZZER_TEST_BEEPS_MS) {
+    setBuzzerTone(t % BUZZER_TEST_BEEP_PERIOD_MS < BUZZER_TEST_BEEP_ON_MS ? BUZZER_TEST_BEEP_HZ : 0);
+  } else if (t < BUZZER_TEST_BEEPS_MS + BUZZER_TEST_SWEEP_MS) {
+    setBuzzerTone(1000 + (t - BUZZER_TEST_BEEPS_MS) * 4000 / BUZZER_TEST_SWEEP_MS);
+  } else {
+    buzzerTestActive = false;
+    setBuzzerTone(0);
+    Serial.println("[BUZZERTEST] Done. GPIO 19 is low again.");
+  }
+}
+
 void handleSerialCommand(const char *command) {
   if (!command || !command[0]) {
     return;
@@ -2171,6 +2261,40 @@ void handleSerialCommand(const char *command) {
     baroTestLastPrintMs = baroTestStartMs - BARO_TEST_PRINT_MS;
     baroTestActive = true;
     Serial.println("[BAROTEST] Started: 60 s, 5 lines per second. alt_m is relative to the first reading.");
+    return;
+  }
+
+  if (strcmp(upperCommand, "TEMPTEST") == 0) {
+    if (tempTestActive) {
+      tempTestActive = false;
+      Serial.println("[TEMPTEST] Stopped.");
+      return;
+    }
+    if (flightState != FlightState::Idle || missionStarted) {
+      Serial.printf("[TEMPTEST] Blocked: only allowed in idle in flight mode (state=%s).\n", stateText(flightState));
+      return;
+    }
+    tempTestMcuSum = 0.0f;
+    tempTestMcuCount = 0;
+    tempTestStartMs = millis();
+    tempTestLastPrintMs = tempTestStartMs;
+    tempTestActive = true;
+    Serial.println("[TEMPTEST] Started: 35 min, one line every 5 s. Send TEMPTEST again to stop.");
+    return;
+  }
+
+  if (strcmp(upperCommand, "BUZZERTEST") == 0) {
+    if (!getBoardHardware().hasBuzzerPad) {
+      Serial.println("[BUZZERTEST] Blocked: only a Nano v1.2 has the GPIO 19 buzzer pad.");
+      return;
+    }
+    if (flightState != FlightState::Idle || missionStarted) {
+      Serial.printf("[BUZZERTEST] Blocked: only allowed in idle in flight mode (state=%s).\n", stateText(flightState));
+      return;
+    }
+    buzzerTestStartMs = millis();
+    buzzerTestActive = true;
+    Serial.println("[BUZZERTEST] Started: three beeps, then a rising tone.");
     return;
   }
 
@@ -3364,6 +3488,10 @@ void setup() {
   // chip's ID briefly stops execute-in-place.
   readFlashIdentityAtStartup();
   detectBoardHardwareAtStartup();
+  if (getBoardHardware().hasBuzzerPad) {
+    pinMode(PIN_BUZZER, OUTPUT);
+    digitalWrite(PIN_BUZZER, LOW);
+  }
 
   Serial.begin(115200);
   // Only drive the LEDs this revision has: v1.1 has one, v1.2 two.
@@ -3671,6 +3799,8 @@ void loop() {
     }
     updateGyroTest(imuSampleOk, now);
     updateBaroTest(baroSampleFresh, now);
+    updateTempTest(baroSampleFresh, now);
+    updateBuzzerTest(now);
     updateBaroSealCheck(baroSampleFresh);
     updateYaw(imuSampleOk, now);
 

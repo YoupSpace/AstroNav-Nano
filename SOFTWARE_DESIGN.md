@@ -92,6 +92,7 @@ filesystem start ([src/flash_identity.cpp](src/flash_identity.cpp),
 - GPIO1: pyro channel, output low at boot
 - GPIO2: servo output, output low at boot
 - GPIO3: servo output, output low at boot
+- GPIO19: free expansion pad (optional buzzer), v1.2 only, output low at boot once the board is recognised as v1.2
 - GPIO27: input-voltage sense
 
 ## Input Voltage Sensing
@@ -263,6 +264,7 @@ At boot, the firmware intentionally forces the following outputs low:
 - GPIO1 low
 - GPIO2 low
 - GPIO3 low
+- GPIO19 low (v1.2 only, right after the board revision is detected; left untouched on other boards)
 
 In the flight firmware this is the very first thing `setup()` does, before the serial wait, OTP access and sensor setup, so those outputs do not float or accidentally activate. Before the firmware runs, the RP2350 pads default to inputs with pull-downs; the pyro MOSFET gate should still have its own external pull-down resistor.
 
@@ -469,6 +471,8 @@ Global brightness is 40/255.
 | `PYROTEST` (twice within 5 s) | `Idle`, before launch | 1 s pyro pulse; does not latch the flight pyro. |
 | `GYROTEST` | `Idle`, before launch | For 10 s integrates the bias-corrected gyro (`updateGyroTest`) and prints the total angle per axis. A 90° turn must read about ±90. Read-only; cancelled when the board leaves `Idle`. |
 | `BAROTEST` | `Idle`, before launch | For 60 s prints pressure, temperature, height relative to the first reading and pressure / absolute temperature 5 times per second (`updateBaroTest`), then a summary and a verdict: outside air, sealed volume (pressure only follows temperature) or no change seen. Read-only; cancelled when the board leaves `Idle`. |
+| `TEMPTEST` (again to stop) | `Idle`, before launch | For 35 min prints the processor temperature (one reading per 20 Hz sample, averaged over 5 s), the barometer temperature and the input voltage every 5 s (`updateTempTest`). Read-only; cancelled when the board leaves `Idle`. |
+| `BUZZERTEST` | `Idle`, before launch, v1.2 only | Three 4 kHz beeps and a 1 to 5 kHz sweep on GPIO 19 (`updateBuzzerTest`), then the pad is low again. Uses `tone()` (PIO), because GPIO 19 shares its PWM slice with GPIO 2 and 3. Cancelled when the board leaves `Idle`. |
 
 ## Serial Output
 
