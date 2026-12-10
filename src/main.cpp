@@ -2284,7 +2284,7 @@ void handleSerialCommand(const char *command) {
     pyroTestPendingConfirm = false;
     firePyroTestPulse();
     if (digitalRead(PIN_PYRO) == HIGH) {
-      Serial.println("[PYROTEST] WARNING: Pyro output is now active for 1 s.");
+      Serial.println("[PYROTEST] WARNING: Pyro output is now active for 0.5 s.");
     }
     return;
   }

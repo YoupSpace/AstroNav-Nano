@@ -211,7 +211,7 @@ Since firmware v1.3.0 the accelerometer double-checks the barometer. The board i
 
 When apogee is confirmed the board enters `Descent`, and:
 
-- with `FIRE_PYRO_APOGEE=TRUE`, the pyro output receives a one-second pulse if the barometer is reliable, climbed at least 1 m above the launch point, and the peak is at least `MIN_PYRO_FIRE_HEIGHT_M` above the launch point. With `APOGEE_PYRO_DELAY_S` above 0 the pulse comes that many seconds later, and only if the rocket is then still at least `MIN_PYRO_FIRE_HEIGHT_M` above the launch point;
+- with `FIRE_PYRO_APOGEE=TRUE`, the pyro output receives a 0.5-second pulse if the barometer is reliable, climbed at least 1 m above the launch point, and the peak is at least `MIN_PYRO_FIRE_HEIGHT_M` above the launch point. With `APOGEE_PYRO_DELAY_S` above 0 the pulse comes that many seconds later, and only if the rocket is then still at least `MIN_PYRO_FIRE_HEIGHT_M` above the launch point;
 - with `FIRE_PYRO_APOGEE=FALSE`, the event is logged but the output is not fired.
 
 `Landed` is declared when one sensor is completely calm and the other shows at most minimal movement (for example wind rocking). A rocket still swinging, for example in a tree, keeps waiting until it settles. A timeout that scales with the real peak height guarantees the log is always saved, also when both sensors have failed. The flight log header records what the board decided: `DETECTED_APOGEE_M`, `APOGEE_TRIGGER`, `APOGEE_DROP_FROM_PEAK_M` (how far below the peak the barometer was when apogee was declared), `BARO_CLIMB_M` (how far the barometer climbed above the launch point), `INERTIAL_PEAK_CLIMB_MPS`, `INERTIAL_PEAK_CLIMB_PAD_AXIS_MPS` and `INERTIAL` (the accelerometer cross-check), `PYRO_BLOCKED_REASON`, `LANDING_TRIGGER`, `BARO_REJECTED_SAMPLES`, `BARO_SEALED` and `SAMPLE_GAPS`. A `BARO_CLIMB_M` close to 0 after a real flight means the barometer did not see the flight: check the vent holes.
@@ -270,7 +270,7 @@ Compare the recorded state transitions with independent mission data and note an
 | Production serial, OTP identity, and warranty signature | Pro (optional) | Traceability and authorized manufacturing/service validation. | Requires controlled production assets and should not expose secrets. |
 | Serial health monitoring | Advanced / Pro (optional) | Helps diagnose power, sensor, storage, and state behavior. | Use 115200 baud and keep hazardous outputs disconnected. |
 | `FIRE_PYRO_APOGEE=FALSE` detection-only tests | Pro (optional) | Tests detection and logging without automatic apogee output. | Still treat the board as energized and verify the physical circuit. |
-| `PYROTEST` | Dangerous test | Bench verification of the pyro output path. | Never connect live hardware. Send `PYROTEST` twice within five seconds; the output pulse is limited to one second. |
+| `PYROTEST` | Dangerous test | Bench verification of the pyro output path. | Never connect live hardware. Send `PYROTEST` twice within five seconds; the output pulse is limited to 0.5 seconds. |
 | `GYROTEST` | Advanced | Checks that the gyro reports the right rotation. | Read-only: does not touch the pyro or the flight logic. |
 | `BAROTEST` | Advanced | Checks that the barometer sees the outside air. | Read-only: does not touch the pyro or the flight logic. |
 | `TEMPTEST` | Advanced | Shows how warm the board gets. | Read-only: does not touch the pyro or the flight logic. |

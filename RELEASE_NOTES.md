@@ -10,6 +10,7 @@ A safety update for the apogee pyro. An external review with replayed flight log
 - **Stable launch altitude.** The launch point is now a slowly following pad altitude instead of the reading at the moment of launch, so a pressure spike from motor ignition no longer shifts every height in the flight.
 - **No more sawtooth in the barometer filter.** After a long pressure disturbance the filter could lock into a sawtooth that swung the altitude by up to 200 m for seconds and delayed apogee by up to 6 s. It now restarts from the measured readings and their real slope.
 - **If the accelerometer cannot be trusted** (an axis at 31 g or more, or a gap in the 200 Hz readings) the board falls back to the barometer rules of v1.2.9 for the rest of that flight.
+- **Shorter pyro pulse.** The pyro output (and `PYROTEST`) now stays on for 0.5 s instead of 1 s. An e-match fires within a few milliseconds, so this changes nothing for a normal igniter, but a shorted igniter now stresses the MOSFET, the battery and the reverse-polarity diode of the v1.3 board half as long.
 
 ## Barometer
 
