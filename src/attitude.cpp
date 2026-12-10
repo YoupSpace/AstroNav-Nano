@@ -102,6 +102,14 @@ void attitudeCorrectFromAccel(Attitude &att, float ax, float ay, float az, float
                         dtSeconds);
 }
 
+float attitudeWorldUp(const Attitude &att, float ax, float ay, float az) {
+  // Third row of the board-to-world rotation matrix.
+  float rx = 2.0f * (att.x * att.z - att.w * att.y);
+  float ry = 2.0f * (att.y * att.z + att.w * att.x);
+  float rz = att.w * att.w - att.x * att.x - att.y * att.y + att.z * att.z;
+  return (rx * ax) + (ry * ay) + (rz * az);
+}
+
 float attitudeTiltDeg(const Attitude &att) {
   // World Z component of board X rotated into the world frame: 2 (x z - w y).
   float upComponent = 2.0f * (att.x * att.z - att.w * att.y);

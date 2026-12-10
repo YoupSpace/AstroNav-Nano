@@ -67,6 +67,35 @@ bool readInputVoltage(float &voltage) {
   return voltage > 0.1f;
 }
 
+// After its reset the BMP581 runs at 1x oversampling, 240 Hz and no IIR filter: its noisiest
+// setting. The flight logic reads it at 20 Hz, so trade the unused rate for less noise:
+// 8x pressure oversampling at 50 Hz (still well above 20 Hz) and the lightest IIR step
+// (coefficient 1, about one 20 ms sample of lag). Pressure events (motor, nose cone, ejection)
+// are real air pressure and get through any filter: those are handled by the flight logic.
+// Returns false if the chip refused a setting; it then keeps running at its defaults.
+bool configureBaroFiltering() {
+  bmp5_osr_odr_press_config osr = {0};
+  osr.osr_t = BMP5_OVERSAMPLING_1X;
+  osr.osr_p = BMP5_OVERSAMPLING_8X;
+  osr.press_en = BMP5_ENABLE;
+  bool ok = baro.setOSRMultipliers(&osr) == BMP5_OK;
+  ok = ok && baro.setODRFrequency(BMP5_ODR_50_HZ) == BMP5_OK;
+
+  bmp5_iir_config iir = {0};
+  iir.set_iir_t = BMP5_IIR_FILTER_BYPASS;
+  iir.set_iir_p = BMP5_IIR_FILTER_COEFF_1;
+  iir.shdw_set_iir_t = BMP5_DISABLE;
+  iir.shdw_set_iir_p = BMP5_ENABLE;   // data registers give the filtered pressure
+  iir.iir_flush_forced_en = BMP5_DISABLE;
+  ok = ok && baro.setFilterConfig(&iir) == BMP5_OK;
+  // IIR can only be written in standby; make sure the chip is measuring again.
+  ok = ok && baro.setMode(BMP5_POWERMODE_NORMAL) == BMP5_OK;
+
+  bmp5_osr_odr_eff effective = {0};
+  ok = ok && baro.getOSREffective(&effective) == BMP5_OK && effective.odr_is_valid;
+  return ok;
+}
+
 bool readBaroSample(float &temperature, float &pressureHpa) {
   bmp5_sensor_data data = {0};
   if (baro.getSensorData(&data) != BMP5_OK) {

@@ -107,6 +107,45 @@ static constexpr float PYRO_BARO_MIN_CLIMB_M = 1.0f;
 // Hard floor for MIN_PYRO_FIRE_HEIGHT_M: no setting can let the pyro fire closer to the
 // ground than this. A lower value in Settings.ini is rejected and the default is kept.
 static constexpr float MIN_PYRO_FIRE_HEIGHT_FLOOR_M = 5.0f;
+// Inertial cross-check (SOFTWARE_DESIGN.md, "Inertial cross-check"). The fast IMU tick turns the
+// accelerometer into two vertical speeds: one rotated with the gyro attitude (accurate, but a
+// gyro glitch at launch can spoil it) and one along the pad "up" direction (needs no gyro, but
+// reads high when the rocket tilts). The barometer still times apogee, but it may only declare it
+// once both speeds agree the climb is nearly over, so a pressure event during the climb (motor,
+// nose cone, ejection, gusts at the vent holes) cannot fire the pyro early.
+// Attitude speed: at most 5 m/s up (or 5 % of its peak for very fast flights). At 5 m/s the rocket
+// is ~0.5 s from apogee. Drift that reads too high only delays apogee by (drift - 5) / 9.8 s,
+// because the real speed falls by 9.8 m/s every second after apogee.
+static constexpr float APOGEE_INERTIAL_MAX_UP_MIN_MPS = 5.0f;
+static constexpr float APOGEE_INERTIAL_MAX_UP_FRACTION = 0.05f;
+// Pad-axis speed: coarse, it reads high when the rocket tilts. Only catches a gyro gone wrong.
+static constexpr float APOGEE_INERTIAL_PAD_AXIS_MIN_MPS = 12.0f;
+static constexpr float APOGEE_INERTIAL_PAD_AXIS_FRACTION = 0.50f;
+// If the inertial speed still disagrees but the barometer shows a clear descent for this long,
+// the barometer wins: a late deployment is better than none when the inertial estimate is off.
+static constexpr uint32_t APOGEE_BARO_OVERRIDE_MS = 2000;
+static constexpr float APOGEE_BARO_OVERRIDE_DESCENT_MPS = -3.0f;
+static constexpr float APOGEE_BARO_OVERRIDE_MIN_DROP_M = 5.0f;
+static constexpr float APOGEE_BARO_OVERRIDE_DROP_FRACTION = 0.05f;  // of the barometer climb
+// The pyro needs at least this inertial climb speed (from either estimate). Reaching the 5 m minimum fire height
+// takes ~10 m/s; handling the board on the pad (pulling the nose cone, a bump) stays far below.
+static constexpr float PYRO_INERTIAL_MIN_PEAK_MPS = 8.0f;
+// The peak climb speed is only taken in the first seconds after launch (any motor this board
+// flies has burnt out by then), so slow drift while a false launch sits in Boost/Coast on the
+// pad can never build up to it.
+static constexpr uint32_t INERTIAL_PEAK_WINDOW_MS = 15000;
+// On the pad the inertial speed is reset once the board is calm this long, and leaks away
+// while nothing strong happens, so handling and vibration never carry over into the launch.
+static constexpr uint32_t INERTIAL_PAD_CALM_RESET_US = 100000;
+static constexpr float INERTIAL_PAD_CALM_G = 0.10f;
+static constexpr float INERTIAL_PAD_LEAK_BELOW_G = 0.30f;
+static constexpr float INERTIAL_PAD_LEAK_TIME_S = 0.5f;
+// An axis this close to the +-32 g range may clip: the integral is no longer trusted.
+static constexpr float INERTIAL_SATURATION_G = 31.0f;
+static constexpr float GRAVITY_MPS2 = 9.80665f;
+// The launch altitude reference follows the pad altitude at most this fast, so a short pressure
+// event on the pad (motor ignition, the nose cone pushed on or pulled off) does not move it.
+static constexpr float PAD_REFERENCE_SLEW_MPS = 0.5f;
 static constexpr float LANDING_ALTITUDE_TOLERANCE_M = 2.0f;
 static constexpr float LANDING_VELOCITY_TOLERANCE_MPS = 0.25f;
 static constexpr uint8_t LANDING_CONFIRM_SAMPLES = 20;
@@ -131,9 +170,12 @@ static constexpr uint8_t SENSOR_HISTORY_SAMPLES = 20;   // 1 s at SAMPLE_PERIOD_
 static constexpr uint8_t VELOCITY_WINDOW_SAMPLES = 8;   // 0.4 s slope, ~0.2 s lag
 static constexpr float ALTITUDE_FILTER_ALPHA = 0.5f;
 static constexpr float BARO_SPIKE_NOISE_MARGIN_M = 2.0f;
-// The allowed jump already grows with the time since the last accepted sample, so real
-// changes are accepted on their own; this only re-anchors after 1 s of disagreement.
+// After 1 s of disagreement the filter re-anchors on the measurements, but only once the last
+// BARO_REANCHOR_FIT_SAMPLES of them lie on a straight line (within the noise margin): their slope
+// becomes the new speed. Noisy data that never lines up still re-anchors after 2 s, at zero speed.
 static constexpr uint8_t BARO_SPIKE_MAX_CONSECUTIVE_REJECTS = 20;
+static constexpr uint8_t BARO_SPIKE_FORCE_REANCHOR_REJECTS = 40;
+static constexpr uint8_t BARO_REANCHOR_FIT_SAMPLES = 4;
 // Without fresh barometer data, extrapolate at most 0.5 s and then hold the altitude.
 static constexpr uint8_t BARO_MAX_EXTRAPOLATION_SAMPLES = 10;
 static constexpr uint32_t PYRO_TEST_CONFIRM_WINDOW_MS = 5000;
@@ -393,9 +435,11 @@ float gyroBiasX = 0.0f;
 float gyroBiasY = 0.0f;
 float gyroBiasZ = 0.0f;
 
-// Fast IMU tick: reads the IMU at 200 Hz for the gyro attitude only (see
-// docs/STAGING_AND_ATTITUDE_DESIGN.md). It never feeds the flight logic, the 20 Hz log or the
-// sensor health counters, and it reads once without retry so it cannot stall the loop.
+// Fast IMU tick: reads the IMU at 200 Hz for the gyro attitude (see
+// docs/STAGING_AND_ATTITUDE_DESIGN.md) and the inertial vertical speed. The flight logic uses
+// that speed only as a cross-check on the barometer (it can delay or block apogee and the pyro,
+// never trigger them). It never feeds the 20 Hz log or the sensor health counters, and it reads
+// once without retry so it cannot stall the loop.
 static constexpr uint32_t FAST_IMU_PERIOD_US = 5000;
 static constexpr uint32_t FAST_IMU_LATE_US = 10000;       // a tick this late counts as a gap
 static constexpr uint32_t ATTITUDE_MAX_STEP_US = 20000;   // longer: attitude no longer trusted
@@ -437,6 +481,19 @@ float attitudeBiasRefY = 0.0f;
 float attitudeBiasRefZ = 1.0f;
 uint16_t attitudeBiasRestTicks = 0;
 float padGravityMagG = 1.0f;
+// Inertial vertical speeds (m/s, up positive) from the fast IMU tick. See updateInertialVelocity().
+float inertialVelocityAttitudeMps = 0.0f;  // rotated with the gyro attitude (pad axis when not valid)
+float inertialVelocityPadAxisMps = 0.0f;   // along the pad gravity direction, no gyro
+float inertialPeakAttitudeMps = 0.0f;
+float inertialPeakPadAxisMps = 0.0f;
+bool inertialTrusted = true;
+const char *inertialUntrustedReason = "none";
+uint32_t inertialPadCalmUs = 0;
+// Slow pad altitude used as the launch reference (PAD_REFERENCE_SLEW_MPS).
+float padReferenceAltitudeM = 0.0f;
+bool padReferenceValid = false;
+bool apogeeBaroOverrideActive = false;
+uint32_t apogeeBaroOverrideStartMs = 0;
 uint32_t imuReadRetries = 0;
 bool imuGyroLpfOk = false;
 bool fastImuRunning = false;
@@ -2510,6 +2567,9 @@ void writeLogSummaryLines(File &logFile, const char *prefix, const MissionLogSum
   logFile.printf("# %sFAST_IMU_TICK_MAX_US=%lu\n", prefix, static_cast<unsigned long>(flightFastImuTickMaxUs));
   logFile.printf("# %sLOOP_MAX_US=%lu\n", prefix, static_cast<unsigned long>(flightLoopMaxUs));
   logFile.printf("# %sATTITUDE=%s\n", prefix, attitudeValid ? "valid" : attitudeInvalidReason);
+  logFile.printf("# %sINERTIAL_PEAK_CLIMB_MPS=%.1f\n", prefix, inertialPeakAttitudeMps);
+  logFile.printf("# %sINERTIAL_PEAK_CLIMB_PAD_AXIS_MPS=%.1f\n", prefix, inertialPeakPadAxisMps);
+  logFile.printf("# %sINERTIAL=%s\n", prefix, inertialTrusted ? "trusted" : inertialUntrustedReason);
   logFile.printf("# %sLANDING_TRIGGER=%s\n", prefix, landingTrigger);
   logFile.printf("# %sBARO_REJECTED_SAMPLES=%lu\n", prefix, static_cast<unsigned long>(baroRejectedSamples));
   if (baroSealSuspected) {
@@ -2871,6 +2931,76 @@ void invalidateAttitude(const char *reason) {
   attitudeValid = false;
 }
 
+void markInertialUntrusted(const char *reason) {
+  if (inertialTrusted) {
+    inertialUntrustedReason = reason;
+  }
+  inertialTrusted = false;
+}
+
+// Integrates the vertical acceleration into two vertical speeds, gravity removed with the pad
+// value. "Vertical" is the gyro attitude's up (the pad axis while the attitude is not valid) for
+// one, and the pad gravity direction in board axes for the other: the axis the rocket stood on,
+// which needs no gyro and is right as long as the rocket flies roughly the way it stood. On the
+// pad both start at zero and only build up while something moves the board, so the first moment
+// of thrust is already counted before launch is confirmed. In flight anything that breaks the
+// integral (a gap, a clipped axis) ends trust for the rest of the flight.
+void updateInertialVelocity(float ax, float ay, float az, uint32_t stepUs) {
+  bool onPad = flightState == FlightState::Idle && !missionStarted;
+  if (onPad) {
+    inertialTrusted = true;
+    inertialUntrustedReason = "none";
+    inertialPeakAttitudeMps = 0.0f;
+    inertialPeakPadAxisMps = 0.0f;
+  }
+  if (stepUs > ATTITUDE_MAX_STEP_US) {
+    if (onPad) {
+      inertialVelocityAttitudeMps = 0.0f;
+      inertialVelocityPadAxisMps = 0.0f;
+      inertialPadCalmUs = 0;
+    } else {
+      markInertialUntrusted("gap");
+    }
+    return;
+  }
+  if (!onPad && (fabsf(ax) >= INERTIAL_SATURATION_G || fabsf(ay) >= INERTIAL_SATURATION_G ||
+                 fabsf(az) >= INERTIAL_SATURATION_G)) {
+    markInertialUntrusted("accel_clipped");
+  }
+
+  float padAxisAccelG = (ax * gravityAxisX) + (ay * gravityAxisY) + (az * gravityAxisZ) - padGravityMagG;
+  float attitudeAccelG = (attitude.levelled && (attitudeValid || onPad))
+    ? attitudeWorldUp(attitude, ax, ay, az) - padGravityMagG
+    : padAxisAccelG;
+  float dtS = static_cast<float>(stepUs) * 1e-6f;
+  inertialVelocityAttitudeMps += attitudeAccelG * GRAVITY_MPS2 * dtS;
+  inertialVelocityPadAxisMps += padAxisAccelG * GRAVITY_MPS2 * dtS;
+
+  if (onPad) {
+    float accelNorm = sqrtf((ax * ax) + (ay * ay) + (az * az));
+    if (fabsf(accelNorm - padGravityMagG) <= INERTIAL_PAD_CALM_G) {
+      inertialPadCalmUs += stepUs;
+      if (inertialPadCalmUs >= INERTIAL_PAD_CALM_RESET_US) {
+        inertialVelocityAttitudeMps = 0.0f;
+        inertialVelocityPadAxisMps = 0.0f;
+      }
+    } else {
+      inertialPadCalmUs = 0;
+    }
+    float leak = fminf(1.0f, dtS / INERTIAL_PAD_LEAK_TIME_S);
+    if (fabsf(attitudeAccelG) < INERTIAL_PAD_LEAK_BELOW_G) {
+      inertialVelocityAttitudeMps -= inertialVelocityAttitudeMps * leak;
+    }
+    if (fabsf(padAxisAccelG) < INERTIAL_PAD_LEAK_BELOW_G) {
+      inertialVelocityPadAxisMps -= inertialVelocityPadAxisMps * leak;
+    }
+  } else if ((flightState == FlightState::Boost || flightState == FlightState::Coast) &&
+             (millis() - launchMs) <= INERTIAL_PEAK_WINDOW_MS) {
+    inertialPeakAttitudeMps = fmaxf(inertialPeakAttitudeMps, inertialVelocityAttitudeMps);
+    inertialPeakPadAxisMps = fmaxf(inertialPeakPadAxisMps, inertialVelocityPadAxisMps);
+  }
+}
+
 // Runs every pass of loop(); does its work every FAST_IMU_PERIOD_US. Reads the IMU once and
 // updates the attitude. Changes nothing the flight logic, the log or the pyro use.
 void runFastImuTick() {
@@ -3025,6 +3155,7 @@ void runFastImuTick() {
       }
     }
     attitudeLastUs = nowUs;
+    updateInertialVelocity(ax, ay, az, hadPrevious ? stepUs : UINT32_MAX);
   } else {
     fastImuReadFailsTotal++;
     if (missionStarted) {
@@ -3070,6 +3201,39 @@ float altitudeSamplesAgo(uint8_t samplesAgo) {
 
 uint8_t baroSamplesSinceAccepted = 0;
 float anchorVerticalVelocity = 0.0f;
+// The last raw barometer altitudes, one per 20 Hz sample (NAN when there was none), for the re-anchor fit.
+float recentRawAltitude[BARO_REANCHOR_FIT_SAMPLES] = {NAN, NAN, NAN, NAN};
+uint8_t recentRawIndex = 0;
+
+// Least-squares slope (m per sample) of the recent raw altitudes, oldest first. False if one is
+// missing or any lies further than the noise margin from the line.
+bool recentRawLine(float &slopePerSample) {
+  float sumX = 0.0f, sumY = 0.0f;
+  float ys[BARO_REANCHOR_FIT_SAMPLES];
+  for (uint8_t i = 0; i < BARO_REANCHOR_FIT_SAMPLES; i++) {
+    ys[i] = recentRawAltitude[(recentRawIndex + i) % BARO_REANCHOR_FIT_SAMPLES];
+    if (!isfinite(ys[i])) {
+      return false;
+    }
+    sumX += i;
+    sumY += ys[i];
+  }
+  const float n = static_cast<float>(BARO_REANCHOR_FIT_SAMPLES);
+  float meanX = sumX / n;
+  float meanY = sumY / n;
+  float sxy = 0.0f, sxx = 0.0f;
+  for (uint8_t i = 0; i < BARO_REANCHOR_FIT_SAMPLES; i++) {
+    sxy += (i - meanX) * (ys[i] - meanY);
+    sxx += (i - meanX) * (i - meanX);
+  }
+  slopePerSample = sxy / sxx;
+  for (uint8_t i = 0; i < BARO_REANCHOR_FIT_SAMPLES; i++) {
+    if (fabsf(meanY + slopePerSample * (i - meanX) - ys[i]) > BARO_SPIKE_NOISE_MARGIN_M) {
+      return false;
+    }
+  }
+  return true;
+}
 
 void resetAltitudeEstimator() {
   memset(altitudeHistory, 0, sizeof(altitudeHistory));
@@ -3082,7 +3246,12 @@ void resetAltitudeEstimator() {
   baroConsecutiveRejects = 0;
   baroSamplesSinceAccepted = 0;
   anchorVerticalVelocity = 0.0f;
+  for (uint8_t i = 0; i < BARO_REANCHOR_FIT_SAMPLES; i++) {
+    recentRawAltitude[i] = NAN;
+  }
+  recentRawIndex = 0;
   baroSampleRejected = false;
+  padReferenceValid = false;
   filteredAltitude = 0.0f;
   currentAltitude = 0.0f;
   currentVerticalVelocity = 0.0f;
@@ -3106,18 +3275,37 @@ void updateAltitudeEstimate() {
   float rawAltitude = predicted;
   float measured = (baroSampleFresh && currentPressure > 0.0f) ? altitudeFromPressure(currentPressure) : NAN;
 
+  recentRawAltitude[recentRawIndex] = measured;
+  recentRawIndex = static_cast<uint8_t>((recentRawIndex + 1) % BARO_REANCHOR_FIT_SAMPLES);
+
+  bool reanchored = false;
+  float reanchorVelocity = 0.0f;
   if (isfinite(measured)) {
     float allowed = flightMaxPlausibleSpeedMps * dt * baroSamplesSinceAccepted + BARO_SPIKE_NOISE_MARGIN_M;
     bool plausible = fabsf(measured - predicted) <= allowed;
-    if (plausible || baroConsecutiveRejects >= BARO_SPIKE_MAX_CONSECUTIVE_REJECTS) {
-      if (!plausible) {
-        // The jump persisted, so it is real (or our estimate was off): re-anchor on it and
-        // shift the history so the velocity slope does not see an artificial step.
-        float offset = measured - filteredAltitude;
-        for (uint8_t i = 0; i < altitudeHistoryCount; i++) {
-          altitudeHistory[i] += offset;
+    float slopePerSample = 0.0f;
+    bool onLine = recentRawLine(slopePerSample);
+    bool forced = !plausible &&
+                  ((baroConsecutiveRejects >= BARO_SPIKE_MAX_CONSECUTIVE_REJECTS && onLine) ||
+                   baroConsecutiveRejects >= BARO_SPIKE_FORCE_REANCHOR_REJECTS);
+    // The allowed jump grows with every rejected sample while the prediction is held after
+    // BARO_MAX_EXTRAPOLATION_SAMPLES, so after a run of rejects a jump can pass as "plausible".
+    // Feeding that jump into the smoothing would turn it into an absurd speed that becomes the
+    // next anchor and starts a sawtooth: re-anchor instead.
+    bool jumpAfterRejects = plausible && baroConsecutiveRejects > 0 &&
+                            fabsf(measured - filteredAltitude) > BARO_SPIKE_NOISE_MARGIN_M;
+    if (plausible || forced) {
+      if (!plausible || jumpAfterRejects) {
+        // Restart the history as a straight line ending at this measurement, with the slope of
+        // the recent raw readings (zero if they do not line up), so the speed is a measured one.
+        reanchorVelocity = onLine ? clampFloat(slopePerSample / dt, -flightMaxPlausibleSpeedMps, flightMaxPlausibleSpeedMps)
+                                  : 0.0f;
+        for (uint8_t k = 0; k < altitudeHistoryCount; k++) {
+          uint8_t index = static_cast<uint8_t>((altitudeHistoryIndex + SENSOR_HISTORY_SAMPLES - 1 - k) % SENSOR_HISTORY_SAMPLES);
+          altitudeHistory[index] = measured - reanchorVelocity * dt * (k + 1);
         }
         filteredAltitude = measured;
+        reanchored = true;
       }
       rawAltitude = measured;
       lastAcceptedRawAltitude = measured;
@@ -3148,7 +3336,9 @@ void updateAltitudeEstimate() {
     ? 0.0f
     : (currentAltitude - altitudeSamplesAgo(window)) / (window * dt);
   if (baroSamplesSinceAccepted == 0) {
-    anchorVerticalVelocity = currentVerticalVelocity;
+    anchorVerticalVelocity = reanchored
+      ? reanchorVelocity
+      : clampFloat(currentVerticalVelocity, -flightMaxPlausibleSpeedMps, flightMaxPlausibleSpeedMps);
   }
 }
 
@@ -3174,6 +3364,14 @@ void tryApogeePyro(bool baroReliable) {
   // Protects people handling an armed board: below this height the pyro never fires.
   if (baroClimbM < flightMinPyroFireHeightM) {
     pyroBlockedReason = "below_min_height";
+    return;
+  }
+  // The accelerometer must agree that the rocket really flew: a pressure event on the pad
+  // (nose cone pulled off after a bump was taken for a launch) can fake a barometer climb.
+  // Skipped when the IMU or its integral cannot be trusted; the barometer gates still apply.
+  if (inertialTrusted && boardHealth.imuStreamOk &&
+      fmaxf(inertialPeakAttitudeMps, inertialPeakPadAxisMps) < PYRO_INERTIAL_MIN_PEAK_MPS) {
+    pyroBlockedReason = "no_inertial_climb";
     return;
   }
   // After a delay the rocket has fallen: it must still be above the same safety height.
@@ -3248,6 +3446,15 @@ void updateFlightStateFromSamples() {
   bool baroReliable = boardHealth.baroOk && isfinite(currentAltitude) && isfinite(currentVerticalVelocity);
 
   if (flightState == FlightState::Idle) {
+    if (baroReliable && baroAcceptedThisSample) {
+      if (!padReferenceValid) {
+        padReferenceAltitudeM = currentAltitude;
+        padReferenceValid = true;
+      } else {
+        float maxStepM = PAD_REFERENCE_SLEW_MPS * (SAMPLE_PERIOD_MS / 1000.0f);
+        padReferenceAltitudeM += clampFloat(currentAltitude - padReferenceAltitudeM, -maxStepM, maxStepM);
+      }
+    }
     bool launchDetected = false;
     if (imuReliable) {
       launchDetected = (accelMag > flightLaunchThresholdG);
@@ -3272,8 +3479,11 @@ void updateFlightStateFromSamples() {
       launchAttitude = attitude;
       launchMs = millis();
       launchConfirmCount = 0;
-      launchAltitudeM = currentAltitude;
+      // The slow pad reference, not the current reading: motor ignition can push a short
+      // pressure spike into the bay right at launch, which would shift every height after it.
+      launchAltitudeM = padReferenceValid ? padReferenceAltitudeM : currentAltitude;
       peakAltitude = currentAltitude;
+      apogeeBaroOverrideActive = false;
       apogeePeakHoldCount = 0;
       apogeePeakHoldStartMs = millis();
       apogeeConfirmCount = 0;
@@ -3355,12 +3565,40 @@ void updateFlightStateFromSamples() {
     }
     bool fallbackFire = apogeeFallbackConfirmCount >= APOGEE_FALLBACK_CONFIRM_SAMPLES;
 
-    if (apogeeConfirmCount >= requiredApogeeSamples || peakHoldFire || fallbackFire) {
+    // Inertial cross-check: the barometer may only declare apogee once both inertial speeds agree
+    // the climb is nearly over. Without a usable IMU integral the barometer decides alone.
+    bool inertialUsable = inertialTrusted && imuReliable;
+    bool attitudeSpeedLow = inertialVelocityAttitudeMps <=
+      fmaxf(APOGEE_INERTIAL_MAX_UP_MIN_MPS, APOGEE_INERTIAL_MAX_UP_FRACTION * inertialPeakAttitudeMps);
+    bool padAxisSpeedLow = inertialVelocityPadAxisMps <=
+      fmaxf(APOGEE_INERTIAL_PAD_AXIS_MIN_MPS, APOGEE_INERTIAL_PAD_AXIS_FRACTION * inertialPeakPadAxisMps);
+    bool inertialAgrees = !inertialUsable || (attitudeSpeedLow && padAxisSpeedLow);
+    bool baroApogee = apogeeConfirmCount >= requiredApogeeSamples || peakHoldFire || fallbackFire;
+
+    // Override: a clear, sustained barometer descent wins over a disagreeing inertial speed.
+    bool clearBaroDescent = baroReliable && baroAcceptedThisSample && pastMinFlightTime &&
+                            currentVerticalVelocity <= APOGEE_BARO_OVERRIDE_DESCENT_MPS &&
+                            altitudeDropFromPeakM >= fmaxf(APOGEE_BARO_OVERRIDE_MIN_DROP_M,
+                                                           APOGEE_BARO_OVERRIDE_DROP_FRACTION * peakAboveLaunchM);
+    if (clearBaroDescent) {
+      if (!apogeeBaroOverrideActive) {
+        apogeeBaroOverrideActive = true;
+        apogeeBaroOverrideStartMs = millis();
+      }
+    } else if (baroAcceptedThisSample) {
+      apogeeBaroOverrideActive = false;
+    }
+    bool baroOverride = clearBaroDescent && apogeeBaroOverrideActive &&
+                        (millis() - apogeeBaroOverrideStartMs) >= APOGEE_BARO_OVERRIDE_MS;
+
+    if ((baroApogee && inertialAgrees) || baroOverride) {
       apogeeDetected = true;
       detectedApogeeAltitudeM = peakAltitude;
       detectedApogeeDropM = altitudeDropFromPeakM;
       detectedApogeeMs = millis() - bootMs;
-      if (apogeeConfirmCount >= requiredApogeeSamples) {
+      if (!(baroApogee && inertialAgrees)) {
+        apogeeTrigger = "baro_override";
+      } else if (apogeeConfirmCount >= requiredApogeeSamples) {
         apogeeTrigger = velocityApogee ? "velocity" : "drop";
       } else if (peakHoldFire) {
         apogeeTrigger = "peak_hold";
@@ -3380,6 +3618,7 @@ void updateFlightStateFromSamples() {
       apogeeFallbackConfirmCount = 0;
       apogeePeakHoldCount = 0;
       apogeePeakHoldStartMs = 0;
+      apogeeBaroOverrideActive = false;
     }
 
   } else if (flightState == FlightState::Descent && !pyroLatched &&
@@ -3584,11 +3823,20 @@ void setup() {
                   static_cast<int>(baroBeginResult));
     delay(20);
   }
+  bool baroFilterOk = false;
+  if (baroBeginResult == BMP5_OK) {
+    baroFilterOk = configureBaroFiltering();
+    if (!baroFilterOk) {
+      // Still a working barometer, only noisier: warn, do not ground the board.
+      Serial.println("[BOOT] baro filter config failed, running at chip defaults");
+      boardHealth.warning = true;
+    }
+  }
   delay(30);
   bool baroReadOk = readBaroSample(currentTemperature, currentPressure);
   boardHealth.baroOk = (baroBeginResult == BMP5_OK) && baroReadOk;
-  Serial.printf("[BOOT] stage=baro_complete ok=%s begin_rc=%d read=%s\n", boolText(boardHealth.baroOk),
-                static_cast<int>(baroBeginResult), boolText(baroReadOk));
+  Serial.printf("[BOOT] stage=baro_complete ok=%s begin_rc=%d filter=%s read=%s\n", boolText(boardHealth.baroOk),
+                static_cast<int>(baroBeginResult), boolText(baroFilterOk), boolText(baroReadOk));
 
   Serial.println("[BOOT] stage=imu_begin");
   bool imuBootOk = configureImu();

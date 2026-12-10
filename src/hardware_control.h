@@ -112,6 +112,7 @@ bool testCoreTick();
 bool testHeap();
 bool readInputVoltage(float &voltage);
 bool readBaroSample(float &temperature, float &pressureHpa);
+bool configureBaroFiltering();
 bool readImuFrame(float &ax, float &ay, float &az, float &gx, float &gy, float &gz);
 bool configureGyroUiLowPass();
 // Single attempt, no retry and no delay: for the 200 Hz attitude tick, which must never stall.

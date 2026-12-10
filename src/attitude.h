@@ -30,6 +30,9 @@ void attitudeIntegrateGyro(Attitude &att, float gxDps, float gyDps, float gzDps,
 // (on the pad): never under thrust or in free fall. Yaw is not observable and is left alone.
 void attitudeCorrectFromAccel(Attitude &att, float ax, float ay, float az, float kp, float dtSeconds);
 
+// World-up component (g) of a board-frame vector such as an accelerometer reading.
+float attitudeWorldUp(const Attitude &att, float ax, float ay, float az);
+
 // Angle in degrees between the rocket's long axis and vertical, 0 = pointing straight up the
 // way it stood when levelled, 180 = upside down.
 float attitudeTiltDeg(const Attitude &att);

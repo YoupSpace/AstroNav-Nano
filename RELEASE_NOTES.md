@@ -1,3 +1,24 @@
+# AstroNav Nano Firmware v1.3.0
+
+A safety update for the apogee pyro. An external review with replayed flight logs showed that a pressure event inside the rocket could make the barometer look like apogee seconds too early, and that handling an armed board on the pad could fire the pyro. The accelerometer now double-checks the barometer. Normal flights deploy at the same moment as before. Updating does not erase your logs or settings.
+
+## Flight safety
+
+- **No early apogee from pressure events.** The board integrates the accelerometer into a vertical speed at 200 Hz, twice: once with the gyro attitude and once along the axis the rocket stood on (no gyro needed). Apogee is only accepted once both agree the climb is nearly over (the gyro one at most 5 m/s upward). On four third-party flight logs the old firmware fired 4.3 and 5.4 s before apogee on two of them; this version fires 0.3 to 0.75 s after apogee on all four. With 3000 random pressure events added to those logs, the old firmware fired early in about 2 of 3 cases, with the rocket still climbing at up to 66 m/s; this version at most 0.85 s early, at no more than 6.5 m/s, and never more than 0.8 s late. It also held with the gyro data disabled or scaled wrong, or with the IMU shifted ±0.6 s against the barometer.
+- **Barometer still decides in the end.** If the accelerometer keeps disagreeing while the barometer clearly shows a descent for 2 s, apogee is declared anyway (`APOGEE_TRIGGER=baro_override`): a late parachute is better than none.
+- **No pyro without a real climb.** The pyro needs the accelerometer to have seen at least 8 m/s upward (`PYRO_BLOCKED_REASON=no_inertial_climb`). A bump on the pad followed by pulling the nose cone off fired the pyro in a replay with the old firmware; it no longer does. In 3000 random handling scenarios on the pad (bumps plus pressure events), the old firmware fired 748 times, this version 0 times.
+- **Stable launch altitude.** The launch point is now a slowly following pad altitude instead of the reading at the moment of launch, so a pressure spike from motor ignition no longer shifts every height in the flight.
+- **No more sawtooth in the barometer filter.** After a long pressure disturbance the filter could lock into a sawtooth that swung the altitude by up to 200 m for seconds and delayed apogee by up to 6 s. It now restarts from the measured readings and their real slope.
+- **If the accelerometer cannot be trusted** (an axis at 31 g or more, or a gap in the 200 Hz readings) the board falls back to the barometer rules of v1.2.9 for the rest of that flight.
+
+## Barometer
+
+- **Configured for low noise.** The BMP581 used to run at its reset defaults (1x oversampling, 240 Hz, no filter). It now runs at 8x pressure oversampling, 50 Hz, with the lightest IIR filter. If the chip refuses the settings it keeps running at the defaults and the board shows a warning.
+
+## Flight logs
+
+- **New header fields:** `INERTIAL_PEAK_CLIMB_MPS`, `INERTIAL_PEAK_CLIMB_PAD_AXIS_MPS` and `INERTIAL` (`trusted`, `gap` or `accel_clipped`). New values: `APOGEE_TRIGGER=baro_override`, `PYRO_BLOCKED_REASON=no_inertial_climb`.
+
 # AstroNav Nano Firmware v1.2.9
 
 Nano v1.2 support, new settings for the pyro, the status LEDs and a rocket name, a 3D attitude in every flight log, and a check for a blocked barometer vent. Updating does not erase your logs or settings. With the new settings left at their defaults, flight decisions and the pyro work exactly as before.
