@@ -153,7 +153,6 @@ The program stores a small set of global runtime state:
 
 - `boardHealth`: boolean summary of each test and overall warning/critical state
 - `lastSummaryMs`: timestamp for periodic console summaries
-- `bootWhiteUntilMs`: initial LED hold time after boot
 - current IMU sample values
 - current barometer values
 - current measured input voltage
@@ -234,7 +233,7 @@ The setup sequence is important and should be preserved.
 2. Initialize the WS2812 LED.
 3. Set LED brightness to 40.
 4. Set the LED state to Busy.
-5. Hold the boot-white state for about 2 seconds using `bootWhiteUntilMs`.
+5. Show the boot-white LED right after the LED is initialised, and keep it (breathing during the serial wait) until the state changes to Calibrating, UsbMode or Fault.
 6. Delay 400 ms.
 7. Set ADC resolution to 12 bits.
 8. Wait up to 3 seconds for Serial connection.
@@ -450,7 +449,7 @@ Each state has its own colour; boot, USB and fault colours are never reused. Bre
 
 | Flight state | `LedProfile` | Colour (R,G,B) | Pattern |
 | --- | --- | --- | --- |
-| Booting (and the first 2 s) | `Boot` | white (255,255,255) | breathing, 2 s |
+| Booting | `Boot` | white (255,255,255) | breathing |
 | UsbMode | `Usb` | blue (0,128,255) | breathing |
 | Calibrating | `Calibrating` | yellow (255,255,0) | blink 250/250 ms |
 | Idle (and the unused Armed) | `Idle` | green (0,255,0) | breathing |

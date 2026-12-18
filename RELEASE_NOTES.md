@@ -16,6 +16,10 @@ A safety update for the apogee pyro. An external review with replayed flight log
 
 - **Configured for low noise.** The BMP581 used to run at its reset defaults (1x oversampling, 240 Hz, no filter). It now runs at 8x pressure oversampling, 50 Hz, with the lightest IIR filter. If the chip refuses the settings it keeps running at the defaults and the board shows a warning.
 
+## Status LED
+
+- **White right from power-on.** The LED used to stay dark while the board started up and then showed white only briefly, partly over the calibration (which then looked white instead of yellow). It now turns white at once and stays white until the board calibrates (yellow) or enters USB mode (blue).
+
 ## Flight logs
 
 - **New header fields:** `INERTIAL_PEAK_CLIMB_MPS`, `INERTIAL_PEAK_CLIMB_PAD_AXIS_MPS` and `INERTIAL` (`trusted`, `gap` or `accel_clipped`). New values: `APOGEE_TRIGGER=baro_override`, `PYRO_BLOCKED_REASON=no_inertial_climb`.

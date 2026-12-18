@@ -112,7 +112,7 @@ On a v1.2 both LEDs show the same colour. The firmware recognises the board revi
 
 | State | LED |
 | --- | --- |
-| Booting | white, breathing (about 2 s) |
+| Booting | white, breathing, from power-on until it calibrates or enters USB mode |
 | USB mode | blue, breathing |
 | Calibrating | yellow, blinking: keep the board still |
 | Idle (ready for launch) | green, breathing |

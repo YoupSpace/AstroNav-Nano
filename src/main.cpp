@@ -67,7 +67,6 @@ static constexpr uint32_t PYRO_SAG_IGNORE_MS = 1000;
 
 static constexpr uint32_t SAMPLE_PERIOD_MS = 50;
 static constexpr uint32_t LED_PERIOD_MS = 25;
-static constexpr uint32_t BOOT_PULSE_MS = 2000;
 static constexpr float LAUNCH_THRESHOLD_G = 1.35f;
 static constexpr uint8_t LAUNCH_CONFIRM_SAMPLES = 3;
 static constexpr uint8_t BOOST_DECAY_CONFIRM_SAMPLES = 3;
@@ -347,7 +346,6 @@ float pyroMinBatteryVoltage = 0.0f;   // 0 = no pulse on battery yet
 bool sensorFault = false;
 
 uint32_t bootMs = 0;
-uint32_t bootPulseUntilMs = 0;
 uint32_t nextSampleMs = 0;
 uint32_t nextLedMs = 0;
 uint32_t launchMs = 0;
@@ -2815,11 +2813,6 @@ void updateStatusLed() {
     return;
   }
 
-  if (millis() < bootPulseUntilMs) {
-    setLedProfile(LedProfile::Boot);
-    return;
-  }
-
   switch (flightState) {
     case FlightState::Booting:
       setLedProfile(LedProfile::Boot);
@@ -3736,17 +3729,19 @@ void setup() {
   // Only drive the LEDs this revision has: v1.1 has one, v1.2 two.
   led.updateLength(getBoardHardware().statusLedCount);
   led.begin();
+  // White from the first moment, until the board calibrates or enters USB mode. Settings.ini
+  // is not read yet, so this uses the default brightness until loadFlightSettings().
   // Brightness is applied in setStatusLED() from LED_BRIGHTNESS_PCT in Settings.ini.
-  setStatusLED(0, 0, 0);
+  setLedProfile(LedProfile::Boot);
   analogReadResolution(12);
 
   bootMs = millis();
-  bootPulseUntilMs = bootMs + BOOT_PULSE_MS;
   nextSampleMs = bootMs;
   nextLedMs = bootMs;
 
   uint32_t startWait = millis();
   while (!Serial && (millis() - startWait < 1500)) {
+    setLedProfile(LedProfile::Boot);   // keeps breathing during the wait for a serial host
     delay(10);
   }
 
@@ -3862,6 +3857,7 @@ void setup() {
     Serial.println("[BOOT] stage=logs_directory_complete");
     Serial.println("[BOOT] stage=settings_begin");
     loadFlightSettings();
+    setLedProfile(LedProfile::Boot);   // now with LED_BRIGHTNESS_PCT and LED_MODE applied
     Serial.println("[BOOT] stage=settings_complete");
     Serial.println("[BOOT] stage=profile_begin");
     loadOrCreateDeviceProfile();
