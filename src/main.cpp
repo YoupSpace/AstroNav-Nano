@@ -1047,6 +1047,43 @@ bool parseIniSectionHeader(const char *line, char *sectionBuffer, size_t section
   return true;
 }
 
+// Boot only, before the LED first turns on: reads just LED_BRIGHTNESS_PCT and LED_MODE, so
+// the first white already has the user's brightness. Silent and read-only: invalid values
+// keep the default here, and loadFlightSettings() later reports and repairs them.
+void loadLedSettingsEarly() {
+  bool legacyFormat = !FatFS.exists(DEVICE_INFO_FILE);
+  File settingsFile = FatFS.open(legacyFormat ? LEGACY_SETTINGS_FILE : DEVICE_INFO_FILE, "r");
+  if (!settingsFile) {
+    return;
+  }
+  char currentSection[32] = {0};
+  char line[128];
+  char value[64];
+  while (settingsFile.available()) {
+    size_t length = settingsFile.readBytesUntil('\n', line, sizeof(line) - 1);
+    line[length] = '\0';
+    if (line[0] == '[') {
+      parseIniSectionHeader(line, currentSection, sizeof(currentSection));
+      continue;
+    }
+    if (!legacyFormat && strcmp(currentSection, SECTION_SETTINGS) != 0) {
+      continue;
+    }
+    float parsedPct = 0.0f;
+    LedMode parsedMode = LedMode::Both;
+    if (readSettingLine(line, "LED_BRIGHTNESS_PCT", value, sizeof(value))) {
+      if (parseFloatSetting(value, parsedPct) && parsedPct >= 1.0f && parsedPct <= 100.0f) {
+        flightSettings.ledBrightnessPct = parsedPct;
+      }
+    } else if (readSettingLine(line, "LED_MODE", value, sizeof(value))) {
+      if (parseLedMode(value, parsedMode)) {
+        flightSettings.ledMode = parsedMode;
+      }
+    }
+  }
+  settingsFile.close();
+}
+
 bool loadFlightSettings() {
   const char *sourcePath = nullptr;
   bool legacyFormat = false;
@@ -3753,9 +3790,15 @@ void setup() {
   // Only drive the LEDs this revision has: v1.1 has one, v1.2 two.
   led.updateLength(getBoardHardware().statusLedCount);
   led.begin();
-  // White from the first moment, until the board calibrates or enters USB mode. Settings.ini
-  // is not read yet, so this uses the default brightness until loadFlightSettings().
-  // Brightness is applied in setStatusLED() from LED_BRIGHTNESS_PCT in Settings.ini.
+  // Mount the filesystem before the LED first turns on and read only the LED settings: the
+  // first white already has the user's brightness and LED mode, so nothing changes visibly
+  // later in the boot. Mounting here instead of after the sensors adds no boot time.
+  storageReady = ASTRONAV_RECOVERY_SKIP_FILESYSTEM_WRITES ? false : FatFS.begin();
+  if (storageReady) {
+    loadLedSettingsEarly();
+  }
+  ledFadeFromPct = ledFadeToPct = clampFloat(flightSettings.ledBrightnessPct, 1.0f, 100.0f);
+  // White from the first moment, until the board calibrates or enters USB mode.
   setLedProfile(LedProfile::Boot);
   analogReadResolution(12);
 
@@ -3867,7 +3910,7 @@ void setup() {
   Serial.printf("[BOOT] stage=imu_complete ok=%s\n", boolText(imuBootOk));
 
   Serial.println("[BOOT] stage=fatfs_begin");
-  storageReady = ASTRONAV_RECOVERY_SKIP_FILESYSTEM_WRITES ? false : FatFS.begin();
+  // Mounted at the start of setup(), before the LED turns on.
   boardHealth.flashFsOk = storageReady;
   Serial.printf("[BOOT] stage=fatfs_complete ok=%s\n", boolText(storageReady));
   if (ASTRONAV_RECOVERY_SKIP_FILESYSTEM_WRITES) {
