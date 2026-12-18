@@ -67,6 +67,7 @@ static constexpr uint32_t PYRO_SAG_IGNORE_MS = 1000;
 
 static constexpr uint32_t SAMPLE_PERIOD_MS = 50;
 static constexpr uint32_t LED_PERIOD_MS = 25;
+static constexpr uint32_t LED_BRIGHTNESS_FADE_MS = 500;   // default -> Settings.ini brightness at boot
 static constexpr float LAUNCH_THRESHOLD_G = 1.35f;
 static constexpr uint8_t LAUNCH_CONFIRM_SAMPLES = 3;
 static constexpr uint8_t BOOST_DECAY_CONFIRM_SAMPLES = 3;
@@ -2724,11 +2725,34 @@ void flushMissionLogToFlash() {
   missionLogFlushed = true;
 }
 
+// A change of LED_BRIGHTNESS_PCT (the default at power-on, then Settings.ini) fades in over
+// LED_BRIGHTNESS_FADE_MS instead of jumping. Time-based, so it never waits: each LED update
+// shows the level for that moment, and a slow boot stage just lands further along the fade.
+float ledFadeFromPct = LED_BRIGHTNESS_DEFAULT_PCT;
+float ledFadeToPct = LED_BRIGHTNESS_DEFAULT_PCT;
+uint32_t ledFadeStartMs = 0;
+
+float ledBrightnessNowPct() {
+  uint32_t elapsedMs = millis() - ledFadeStartMs;
+  if (elapsedMs >= LED_BRIGHTNESS_FADE_MS || ledFadeFromPct == ledFadeToPct) {
+    return ledFadeToPct;
+  }
+  // Geometric steps: the eye sees brightness ratios, so this looks even from start to end.
+  float t = static_cast<float>(elapsedMs) / static_cast<float>(LED_BRIGHTNESS_FADE_MS);
+  return ledFadeFromPct * powf(ledFadeToPct / ledFadeFromPct, t);
+}
+
 // Applies LED_BRIGHTNESS_PCT and LED_MODE from Settings.ini. A LED that is switched off
 // gets black, which stops the current through its red, green and blue parts.
 void setStatusLED(uint8_t r, uint8_t g, uint8_t b) {
+  float targetPct = clampFloat(flightSettings.ledBrightnessPct, 1.0f, 100.0f);
+  if (targetPct != ledFadeToPct) {
+    ledFadeFromPct = ledBrightnessNowPct();
+    ledFadeToPct = targetPct;
+    ledFadeStartMs = millis();
+  }
   // The revision's scale makes the same percentage look equally bright on v1.1 and v1.2.
-  float pct = clampFloat(flightSettings.ledBrightnessPct, 1.0f, 100.0f) * getBoardHardware().ledBrightnessScale;
+  float pct = ledBrightnessNowPct() * getBoardHardware().ledBrightnessScale;
   uint16_t level = static_cast<uint16_t>(clampFloat(pct * 2.55f + 0.5f, 1.0f, 255.0f));
   uint32_t color = led.Color(static_cast<uint8_t>((r * level) / 255u),
                              static_cast<uint8_t>((g * level) / 255u),
@@ -3862,9 +3886,11 @@ void setup() {
     Serial.println("[BOOT] stage=profile_begin");
     loadOrCreateDeviceProfile();
     Serial.println("[BOOT] stage=profile_complete");
+    updateStatusLed();
     Serial.println("[BOOT] stage=serial_begin");
     ensureDeviceSerial();
     Serial.println("[BOOT] stage=serial_complete");
+    updateStatusLed();
     syncAssetsFromDeviceProfile();
     // After the profile is loaded, so the scanned LOG_COUNT is not overwritten.
     prepareNextFlightNumber();
@@ -3895,9 +3921,11 @@ void setup() {
       boardHealth.warning = true;
     }
     Serial.printf("[BOOT] stage=usb_complete ok=%s\n", boolText(usbDriveReady));
+    updateStatusLed();
   }
 
   Serial.println("[BOOT] stage=health_checks_begin");
+  updateStatusLed();
   if (!boardHealth.coreTickOk || !boardHealth.heapOk || !boardHealth.spiOk ||
       !boardHealth.imuWhoAmIOk || !boardHealth.imuConfigOk || !boardHealth.imuStreamOk ||
       !boardHealth.baroOk) {

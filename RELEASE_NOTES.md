@@ -18,7 +18,7 @@ A safety update for the apogee pyro. An external review with replayed flight log
 
 ## Status LED
 
-- **White right from power-on.** The LED used to stay dark while the board started up and then showed white only briefly, partly over the calibration (which then looked white instead of yellow). It now turns white at once and stays white until the board calibrates (yellow) or enters USB mode (blue).
+- **White right from power-on.** The LED used to stay dark while the board started up and then showed white only briefly, partly over the calibration (which then looked white instead of yellow). It now turns white at once and stays white until the board calibrates (yellow) or enters USB mode (blue). Once `Settings.ini` is read, the LED fades in 0.5 s from the start-up brightness to your `LED_BRIGHTNESS_PCT` instead of jumping, without pausing the start-up. Later brightness changes fade the same way.
 
 ## Flight logs
 
