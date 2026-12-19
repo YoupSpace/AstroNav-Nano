@@ -84,9 +84,11 @@ In this repository:
 
 `Idle` → `Boost` → `Coast` → `Descent` (apogee) → `Landed`
 
-- **A bump is not a flight.** If a "launch" comes to rest without climbing 3 m, the board
-  returns to `Idle` and stays ready for the real launch. The LED then goes orange → purple →
-  green within a few seconds, and nothing is written to `/logs`.
+- **A bump is not a flight.** If a "launch" comes to rest without a real climb (the barometer
+  under 3 m and the accelerometer under 8 m/s), the board returns to `Idle` and stays ready for
+  the real launch, also when the handling looked like an apogee on the way (a throw, carrying
+  the rocket around and setting it down). The LED then goes orange → purple (→ cyan) → green
+  within a few seconds, and nothing is written to `/logs`.
 - **Apogee** needs a trustworthy barometer and free fall on the IMU. If the IMU never reads
   free fall (tumbling or spinning rocket), a clear barometer descent after a real climb still
   triggers apogee, slightly later. Physically impossible pressure jumps, such as the ejection
@@ -127,7 +129,7 @@ Typical sequences:
 - **Power-up on battery:** white → yellow → green.
 - **Power-up on USB:** white → blue. After ejecting the drive: yellow → green.
 - **Flight:** green → orange → purple → cyan → magenta.
-- **Bump on the pad (false launch):** green → orange → purple → green.
+- **Bump on the pad (false launch):** green → orange → purple (→ cyan) → green.
 - **Magenta on the pad without a flight:** the board was carried 3 m or more after a bump.
   Power-cycle it and let it calibrate again.
 

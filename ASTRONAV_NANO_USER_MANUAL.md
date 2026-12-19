@@ -138,7 +138,7 @@ The firmware moves through controlled states rather than jumping directly to out
 2. **USB mode:** the drive is available for configuration and log access.
 3. **Calibrating:** the board must remain still while it establishes gravity, gyro bias, and baseline pressure.
 4. **Idle:** the board is ready and waiting for launch conditions.
-5. **Boost:** sustained acceleration indicates launch and powered ascent. If this was only a bump while handling (the board comes to rest without climbing 3 m), it returns to **Idle** and stays ready for the real launch.
+5. **Boost:** sustained acceleration indicates launch and powered ascent. If this was only handling (the board comes to rest without a real climb: under 3 m on the barometer and under 8 m/s on the accelerometer), it returns to **Idle** and stays ready for the real launch.
 6. **Coast:** boost has ended and the vehicle is still in flight.
 7. **Descent:** apogee was detected. This state is always entered at apogee, also when the pyro is disabled or blocked; whether the pyro fired is shown in the log's `pyro` column and `PYRO_BLOCKED_REASON`.
 8. **Landed:** the vehicle has remained settled long enough to confirm landing.
@@ -164,7 +164,7 @@ Typical sequences:
 - **Power-up on battery:** white → yellow → green.
 - **Power-up on USB:** white → blue. After ejecting the drive: yellow → green.
 - **Flight:** green → orange → purple → cyan → magenta.
-- **Bump on the pad (false launch):** green → orange → purple → green. The bump was taken as a launch (orange), the board saw the "motor" stop (purple), then returned to `Idle` because it never climbed. Nothing is written to `/logs`.
+- **Bump on the pad (false launch):** green → orange → purple (→ cyan) → green. The bump was taken as a launch (orange), the board saw the "motor" stop (purple), sometimes an "apogee" (cyan, for example after a throw or setting the rocket down), then returned to `Idle` because it never climbed. Nothing is written to `/logs`.
 - **Magenta on the pad without a flight:** the board was carried 3 m or more after a bump. Power-cycle it and let it calibrate again.
 
 Always use the USB debug snapshot and serial output to investigate a warning; do not infer detailed health from the LED alone.
@@ -201,7 +201,7 @@ During flight the board samples sensors on a regular schedule and estimates alti
 
 Launch requires sustained acceleration above the configured threshold. Between launch and landing the board does not write to flash, so nothing can stall the sensor loop during the flight.
 
-A knock while handling the rocket (sliding it onto the rail, setting it down hard) can look like a launch. If the board then comes to rest before any apogee and the barometer shows it never climbed 3 m, it treats this as a false launch: it discards that recording, returns to `Idle` and keeps the flight number, so the real launch is detected and the pyro is still available. The serial log shows `[FLIGHT] False launch`. This needs a working barometer; carrying the rocket up 3 m or more (stairs, a hill) after a false launch still ends in `Landed`, so if the LED blinks magenta (landed) on the pad, power-cycle the board and let it calibrate again.
+A knock while handling the rocket (sliding it onto the rail, setting it down hard) can look like a launch. If the board then comes to rest and neither the barometer (under 3 m) nor the accelerometer (under 8 m/s upward) saw a real climb, it treats this as a false launch, also when the handling looked like an apogee on the way (throwing the board onto a bed, carrying the rocket around and setting it down): it discards that recording, returns to `Idle` and keeps the flight number, so the real launch is detected and the pyro is still available. The serial log shows `[FLIGHT] False launch`. Wait for green before you launch. This needs a working barometer; carrying the rocket up 3 m or more (stairs, a hill) after a false launch still ends in `Landed`, so if the LED blinks magenta (landed) on the pad, power-cycle the board and let it calibrate again.
 
 During boost and coast, apogee requires a trustworthy barometer, free fall on the IMU (or a real barometric descent when the IMU is unavailable), and a minimum flight time. It triggers when the climb has stopped (velocity) or, as a backup, when the drop from the peak is clearly larger than noise. Confirmation samples are required rather than acting on one noisy reading. Physically impossible barometer jumps (for example a pressure spike from the ejection charge) are rejected before they reach the altitude estimate. The peak altitude is only taken from accepted barometer readings, never from the estimate during a barometer dropout.
 

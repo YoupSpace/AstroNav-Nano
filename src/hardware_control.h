@@ -73,7 +73,6 @@ extern float currentGz;
 extern bool imuInitialized;
 extern bool pyroLatched;
 extern uint32_t bootMs;
-extern uint32_t bootPulseUntilMs;
 extern uint32_t pyroPulseUntilMs;
 
 constexpr uint8_t PIN_MISO = 4;

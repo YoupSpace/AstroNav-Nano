@@ -705,8 +705,8 @@ bool setFlightState(FlightState nextState) {
   if (flightState == nextState) {
     return true;
   }
-  // Boost/Coast -> Idle is only used by abortFalseLaunch(), which runs before any apogee
-  // (so before the pyro can have fired) and after the barometer showed no real climb.
+  // Boost/Coast/Descent -> Idle is only used by abortFalseLaunch(): the pyro has not fired, and
+  // the barometer and the accelerometer showed no real climb.
 
   bool allowed = false;
   switch (flightState) {
@@ -735,7 +735,9 @@ bool setFlightState(FlightState nextState) {
                  nextState == FlightState::Idle || nextState == FlightState::Fault);
       break;
     case FlightState::Descent:
-      allowed = (nextState == FlightState::Landed || nextState == FlightState::Fault);
+      // Idle only from abortFalseLaunch(): a false launch that went through a false apogee.
+      allowed = (nextState == FlightState::Landed || nextState == FlightState::Idle ||
+                 nextState == FlightState::Fault);
       break;
     case FlightState::Landed:
       allowed = (nextState == FlightState::Fault);
@@ -1772,11 +1774,16 @@ void startMissionLog() {
 
 // Undoes startMissionLog() after a false launch (a bump while handling): the RAM log is
 // discarded, the flight number is reused and the board is back in Idle, so the real launch
-// is detected and the pyro is still available. Nothing was written to flash for it.
+// is detected and the pyro is still available. Nothing was written to flash for it, except
+// after a long false descent that had started streaming: that file is removed.
 // Returns false (caller then lands normally) if the state change is refused.
 bool abortFalseLaunch() {
   if (!setFlightState(FlightState::Idle)) {
     return false;
+  }
+  if (missionLogStreaming && storageReady && !usbDriveReady) {
+    // Only after a long false "descent" (carried around for minutes): the started file goes too.
+    FatFS.remove(missionLogPath);
   }
   falseLaunchCount++;
   Serial.printf("[FLIGHT] False launch: climbed only %.2f m, back to idle (count=%lu).\n",
@@ -1801,6 +1808,13 @@ bool abortFalseLaunch() {
   peakAccelMagG = 0.0f;
   landingTrigger = "none";
   pyroBlockedReason = "none";
+  apogeeDetected = false;
+  detectedApogeeAltitudeM = 0.0f;
+  detectedApogeeDropM = 0.0f;
+  detectedApogeeMs = 0;
+  apogeeTrigger = "none";
+  pyroRetryUntilMs = 0;
+  pyroFireNotBeforeMs = 0;
   return true;
 }
 
@@ -3740,11 +3754,19 @@ void updateFlightStateFromSamples() {
       landingConfirmCount = 0;
     }
 
-    // Came to rest before any apogee and the barometer never saw a real climb: this was a
-    // bump while handling, not a flight. Only with a working barometer, so a real flight
-    // whose barometer failed still lands and keeps its log.
-    bool noRealClimb = !apogeeDetected && baroReliable &&
-                       (flightState == FlightState::Boost || flightState == FlightState::Coast) &&
+    // Came to rest without a real climb: handling (a bump, a throw onto a bed, carrying the
+    // rocket and putting it down), not a flight, with or without an apogee on the way. Needs
+    // the barometer AND the accelerometer to agree that nothing climbed: the accelerometer below
+    // the pyro's own minimum climb speed, so a log is only discarded when the pyro could never
+    // have fired anyway, and a real flight with a blocked barometer vent keeps its log. Without
+    // a usable accelerometer the old barometer-only rule applies (only before any apogee).
+    // Never after the pyro fired. The 3 m stays below the 5 m minimum pyro height, so undoing
+    // the "flight" can never cancel a deployment.
+    bool imuCanJudgeClimb = inertialTrusted && boardHealth.imuStreamOk;
+    bool imuSawNoClimb = imuCanJudgeClimb
+      ? fmaxf(inertialPeakAttitudeMps, inertialPeakPadAxisMps) < PYRO_INERTIAL_MIN_PEAK_MPS
+      : (!apogeeDetected && (flightState == FlightState::Boost || flightState == FlightState::Coast));
+    bool noRealClimb = baroReliable && !pyroLatched && imuSawNoClimb &&
                        (peakAltitude - launchAltitudeM) < FALSE_LAUNCH_MAX_CLIMB_M;
 
     if (landingConfirmCount >= requiredLandingSamples) {
