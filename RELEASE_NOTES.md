@@ -20,6 +20,10 @@ A safety update for the apogee pyro. An external review with replayed flight log
 
 - **White right from power-on.** The LED used to stay dark while the board started up and then showed white only briefly, partly over the calibration (which then looked white instead of yellow). It now turns white at once and stays white until the board calibrates (yellow) or enters USB mode (blue). It starts at your `LED_BRIGHTNESS_PCT` and `LED_MODE` right away: the board reads those two settings before the LED first turns on, so there is no step in brightness during start-up. Later brightness changes, for example after editing the settings in Mission Control, fade in 0.5 s instead of jumping.
 
+## Upload
+
+- **Hardware version in the upload result.** `DUMP_HEALTH` ends its first line with `hardware=1.2` (or `unknown`), and the upload script prints it: `FINAL DEVICE HEALTH: hardware=v1.2 healthy=YES ...`. Older firmware simply leaves it out.
+
 ## Flight logs
 
 - **New header fields:** `INERTIAL_PEAK_CLIMB_MPS`, `INERTIAL_PEAK_CLIMB_PAD_AXIS_MPS` and `INERTIAL` (`trusted`, `gap` or `accel_clipped`). New values: `APOGEE_TRIGGER=baro_override`, `PYRO_BLOCKED_REASON=no_inertial_climb`.

@@ -92,7 +92,9 @@ OTP_RESERVED_PATTERN = re.compile(r"\[OTP\]\s+reserved=((?:[0-9A-Fa-f]{2})(?:\s+
 HEALTH_LINE_PATTERN = re.compile(
     r"\[HEALTH\]\s+healthy=(?P<healthy>YES|NO)\s+state=(?P<state>\S+)\s+"
     r"power=(?P<power>\S+)\s+vin_mv=(?P<vin_mv>-?\d+)\s+"
-    r"warning=(?P<warning>YES|NO)\s+critical=(?P<critical>YES|NO)\s+bits=(?P<bits>\d+)",
+    r"warning=(?P<warning>YES|NO)\s+critical=(?P<critical>YES|NO)\s+bits=(?P<bits>\d+)"
+    # Since v1.3.0; older firmware ends at bits=.
+    r"(?:\s+hardware=(?P<hardware>\S+))?",
     re.IGNORECASE,
 )
 
@@ -811,8 +813,15 @@ def print_device_health(upload_port):
         print(color_text(ANSI_YELLOW, "FINAL DEVICE HEALTH: readback unavailable."))
         return
     color = ANSI_GREEN if health["healthy"].upper() == "YES" else ANSI_RED
+    hardware = health.get("hardware")
+    if hardware and hardware.lower() != "unknown":
+        hardware_text = f"hardware=v{hardware} "
+    elif hardware:
+        hardware_text = "hardware=unknown "
+    else:
+        hardware_text = ""
     print(color_text(color, "FINAL DEVICE HEALTH: "
-        f"healthy={health['healthy']} state={health['state']} power={health['power']} "
+        f"{hardware_text}healthy={health['healthy']} state={health['state']} power={health['power']} "
         f"vin={int(health['vin_mv']) / 1000.0:.3f}V warning={health['warning']} "
         f"critical={health['critical']} bits={health['bits']}"))
 

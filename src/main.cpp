@@ -2403,14 +2403,22 @@ void handleSerialCommand(const char *command) {
   }
 
   if (strcmp(upperCommand, "DUMP_HEALTH") == 0) {
-    Serial.printf("[HEALTH] healthy=%s state=%s power=%s vin_mv=%ld warning=%s critical=%s bits=%u\n",
+    // hardware= is last, so readers that stop at bits= keep working.
+    const BoardHardware &hardware = getBoardHardware();
+    char hardwareText[12] = "unknown";
+    if (hardware.known) {
+      snprintf(hardwareText, sizeof(hardwareText), "%u.%u", static_cast<unsigned int>(hardware.major),
+               static_cast<unsigned int>(hardware.minor));
+    }
+    Serial.printf("[HEALTH] healthy=%s state=%s power=%s vin_mv=%ld warning=%s critical=%s bits=%u hardware=%s\n",
                   systemHealthy() ? "YES" : "NO",
                   stateText(flightState),
                   powerModeText(powerMode),
                   static_cast<long>(lroundf(currentVinVoltage * 1000.0f)),
                   boardHealth.warning ? "YES" : "NO",
                   boardHealth.critical ? "YES" : "NO",
-                  static_cast<unsigned int>(healthBits()));
+                  static_cast<unsigned int>(healthBits()),
+                  hardwareText);
     Serial.printf("[HEALTH] low_battery=%s min_battery_mv=%ld pyro_min_battery_mv=%ld\n",
                   lowVoltageFault ? "YES" : "NO",
                   static_cast<long>(lroundf(minBatteryVoltage * 1000.0f)),
