@@ -1,3 +1,23 @@
+# AstroNav Nano Firmware v1.3.1
+
+Handling the rocket can no longer leave the board in `Landed`, and the status LED shows white from the moment you power on. Updating does not erase your logs or settings. Real flights, apogee and the pyro work exactly as in v1.3.0.
+
+## Flight safety
+
+- **Handling never ends in `Landed`.** Throwing the board onto a bed, or carrying the rocket around and setting it down, could look like launch and apogee; the board then stayed in `Landed` (ignoring the real launch) and saved a junk log. Now any "flight" that comes to rest with less than 3 m on the barometer and less than 8 m/s on the accelerometer returns to `Idle`, with or without an apogee on the way, and nothing is saved. The accelerometer check also means a real flight with a blocked barometer vent keeps its log. In a simulation of the full firmware, a throw onto a bed and three ways of carrying the rocket (upright, under the arm, tilted, with stairs) all went back to `Idle` (before this change: `Landed` with a log); the four replayed flights behaved exactly as before.
+
+## Status LED
+
+- **White right from power-on.** The LED used to stay dark while the board started up and then showed white only briefly, partly over the calibration (which then looked white instead of yellow). It now turns white at once and stays white until the board calibrates (yellow) or enters USB mode (blue). It starts at your `LED_BRIGHTNESS_PCT` and `LED_MODE` right away: the board reads those two settings before the LED first turns on, so there is no step in brightness during start-up. Later brightness changes, for example after editing the settings in Mission Control, fade in 0.5 s instead of jumping.
+
+## Upload
+
+- **Hardware version in the upload result.** `DUMP_HEALTH` ends its first line with `hardware=1.2` (or `unknown`), and the upload script prints it: `FINAL DEVICE HEALTH: hardware=v1.2 healthy=YES ...`. Older firmware simply leaves it out.
+
+## Testing
+
+- **Safety tests without a board.** `test/host_sim/run.sh` runs the real firmware on a computer against simulated handling and flights and fails if the pyro fires before apogee, a flight loses its log, or handling ends anywhere but `Idle`. It runs on every push. On firmware v1.2.9 it reproduces the early deployments of the external review (5.4, 3.4 and 3.8 s before apogee).
+
 # AstroNav Nano Firmware v1.3.0
 
 A safety update for the apogee pyro. An external review with replayed flight logs showed that a pressure event inside the rocket could make the barometer look like apogee seconds too early, and that handling an armed board on the pad could fire the pyro. The accelerometer now double-checks the barometer. Normal flights deploy at the same moment as before. Updating does not erase your logs or settings.
@@ -7,7 +27,6 @@ A safety update for the apogee pyro. An external review with replayed flight log
 - **No early apogee from pressure events.** The board integrates the accelerometer into a vertical speed at 200 Hz, twice: once with the gyro attitude and once along the axis the rocket stood on (no gyro needed). Apogee is only accepted once both agree the climb is nearly over (the gyro one at most 5 m/s upward). On four third-party flight logs the old firmware fired 4.3 and 5.4 s before apogee on two of them; this version fires 0.3 to 0.75 s after apogee on all four. With 3000 random pressure events added to those logs, the old firmware fired early in about 2 of 3 cases, with the rocket still climbing at up to 66 m/s; this version at most 0.85 s early, at no more than 6.5 m/s, and never more than 0.8 s late. It also held with the gyro data disabled or scaled wrong, or with the IMU shifted ±0.6 s against the barometer.
 - **Barometer still decides in the end.** If the accelerometer keeps disagreeing while the barometer clearly shows a descent for 2 s, apogee is declared anyway (`APOGEE_TRIGGER=baro_override`): a late parachute is better than none.
 - **No pyro without a real climb.** The pyro needs the accelerometer to have seen at least 8 m/s upward (`PYRO_BLOCKED_REASON=no_inertial_climb`). A bump on the pad followed by pulling the nose cone off fired the pyro in a replay with the old firmware; it no longer does. In 3000 random handling scenarios on the pad (bumps plus pressure events), the old firmware fired 748 times, this version 0 times.
-- **Handling never ends in `Landed`.** Throwing the board onto a bed, or carrying the rocket around and setting it down, could look like launch and apogee; the board then stayed in `Landed` (ignoring the real launch) and saved a junk log. Now any "flight" that comes to rest with less than 3 m on the barometer and less than 8 m/s on the accelerometer returns to `Idle`, with or without an apogee on the way, and nothing is saved. The accelerometer check also means a real flight with a blocked barometer vent keeps its log. In a simulation of the full firmware, a throw onto a bed and three ways of carrying the rocket (upright, under the arm, tilted, with stairs) all went back to `Idle` (before this change: `Landed` with a log); the four replayed flights behaved exactly as before.
 - **Stable launch altitude.** The launch point is now a slowly following pad altitude instead of the reading at the moment of launch, so a pressure spike from motor ignition no longer shifts every height in the flight.
 - **No more sawtooth in the barometer filter.** After a long pressure disturbance the filter could lock into a sawtooth that swung the altitude by up to 200 m for seconds and delayed apogee by up to 6 s. It now restarts from the measured readings and their real slope.
 - **If the accelerometer cannot be trusted** (an axis at 31 g or more, or a gap in the 200 Hz readings) the board falls back to the barometer rules of v1.2.9 for the rest of that flight.
@@ -16,18 +35,6 @@ A safety update for the apogee pyro. An external review with replayed flight log
 ## Barometer
 
 - **Configured for low noise.** The BMP581 used to run at its reset defaults (1x oversampling, 240 Hz, no filter). It now runs at 8x pressure oversampling, 50 Hz, with the lightest IIR filter. If the chip refuses the settings it keeps running at the defaults and the board shows a warning.
-
-## Status LED
-
-- **White right from power-on.** The LED used to stay dark while the board started up and then showed white only briefly, partly over the calibration (which then looked white instead of yellow). It now turns white at once and stays white until the board calibrates (yellow) or enters USB mode (blue). It starts at your `LED_BRIGHTNESS_PCT` and `LED_MODE` right away: the board reads those two settings before the LED first turns on, so there is no step in brightness during start-up. Later brightness changes, for example after editing the settings in Mission Control, fade in 0.5 s instead of jumping.
-
-## Testing
-
-- **Safety tests without a board.** `test/host_sim/run.sh` runs the real firmware on a computer against simulated handling and flights and fails if the pyro fires before apogee, a flight loses its log, or handling ends anywhere but `Idle`. It runs on every push. On firmware v1.2.9 it reproduces the early deployments of the external review (5.4, 3.4 and 3.8 s before apogee).
-
-## Upload
-
-- **Hardware version in the upload result.** `DUMP_HEALTH` ends its first line with `hardware=1.2` (or `unknown`), and the upload script prints it: `FINAL DEVICE HEALTH: hardware=v1.2 healthy=YES ...`. Older firmware simply leaves it out.
 
 ## Flight logs
 
