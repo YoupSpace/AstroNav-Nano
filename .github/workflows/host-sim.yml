@@ -1,0 +1,13 @@
+name: Host simulator
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  host-sim:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Run the firmware against simulated flights and handling
+        run: test/host_sim/run.sh

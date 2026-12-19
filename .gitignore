@@ -6,3 +6,7 @@
 
 # Generated at build time by generate_version.py (contains per-build serial/signature data)
 include/build_info.h
+
+# Host simulator: build output, and flight logs that are not ours to publish
+test/host_sim/build/
+test/host_sim/logs/*.csv

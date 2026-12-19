@@ -21,6 +21,10 @@ A safety update for the apogee pyro. An external review with replayed flight log
 
 - **White right from power-on.** The LED used to stay dark while the board started up and then showed white only briefly, partly over the calibration (which then looked white instead of yellow). It now turns white at once and stays white until the board calibrates (yellow) or enters USB mode (blue). It starts at your `LED_BRIGHTNESS_PCT` and `LED_MODE` right away: the board reads those two settings before the LED first turns on, so there is no step in brightness during start-up. Later brightness changes, for example after editing the settings in Mission Control, fade in 0.5 s instead of jumping.
 
+## Testing
+
+- **Safety tests without a board.** `test/host_sim/run.sh` runs the real firmware on a computer against simulated handling and flights and fails if the pyro fires before apogee, a flight loses its log, or handling ends anywhere but `Idle`. It runs on every push. On firmware v1.2.9 it reproduces the early deployments of the external review (5.4, 3.4 and 3.8 s before apogee).
+
 ## Upload
 
 - **Hardware version in the upload result.** `DUMP_HEALTH` ends its first line with `hardware=1.2` (or `unknown`), and the upload script prints it: `FINAL DEVICE HEALTH: hardware=v1.2 healthy=YES ...`. Older firmware simply leaves it out.

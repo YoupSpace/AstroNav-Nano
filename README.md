@@ -154,6 +154,13 @@ reproducible builds.
 > Changing `board_build.filesystem_size` erases all logs and `Settings.ini` on the next boot.
 > Copy your logs off the board first.
 
+### Safety tests without a board
+
+`test/host_sim/run.sh` runs the real firmware (`setup()` and `loop()`) on your computer with
+simulated sensors and checks the flight and handling rules: a throw onto a bed or carrying the
+rocket must end in `Idle`, a flight must deploy after apogee, never before. It needs only g++ and
+runs on every push in GitHub Actions. See [test/host_sim/README.md](test/host_sim/README.md).
+
 ## Repository layout
 
 | Path | Contents |
