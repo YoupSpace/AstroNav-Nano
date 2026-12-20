@@ -4,7 +4,7 @@ Handling the rocket can no longer leave the board in `Landed`, and the status LE
 
 ## Flight safety
 
-- **Handling never ends in `Landed`.** Throwing the board onto a bed, or carrying the rocket around and setting it down, could look like launch and apogee; the board then stayed in `Landed` (ignoring the real launch) and saved a junk log. Now any "flight" that comes to rest with less than 3 m on the barometer and less than 8 m/s on the accelerometer returns to `Idle`, with or without an apogee on the way, and nothing is saved. The accelerometer check also means a real flight with a blocked barometer vent keeps its log. In a simulation of the full firmware, a throw onto a bed and three ways of carrying the rocket (upright, under the arm, tilted, with stairs) all went back to `Idle` (before this change: `Landed` with a log); the four replayed flights behaved exactly as before.
+- **Handling never ends in `Landed`.** Throwing the board onto a bed, or carrying the rocket around and setting it down, could look like launch and apogee; the board then stayed in `Landed` (ignoring the real launch) and saved a junk log. Now any "flight" that comes to rest with less than 3 m on the barometer and less than 8 m/s on the accelerometer returns to `Idle`, with or without an apogee on the way, and nothing is saved. The accelerometer check also means a real flight with a blocked barometer vent keeps its log. Wait until the LED breathes green before you launch: a false launch is undone 1 to 3 s after the board comes to rest. In a simulation of the full firmware, a throw onto a bed and three ways of carrying the rocket (upright, under the arm, tilted, with stairs) all went back to `Idle` (before this change: `Landed` with a log); the four replayed flights behaved exactly as before.
 
 ## Status LED
 
@@ -17,6 +17,7 @@ Handling the rocket can no longer leave the board in `Landed`, and the status LE
 ## Testing
 
 - **Safety tests without a board.** `test/host_sim/run.sh` runs the real firmware on a computer against simulated handling and flights and fails if the pyro fires before apogee, a flight loses its log, or handling ends anywhere but `Idle`. It runs on every push. On firmware v1.2.9 it reproduces the early deployments of the external review (5.4, 3.4 and 3.8 s before apogee).
+- **Deployment timing on the review's flight logs.** In this full-firmware simulator v1.3.0 and v1.3.1 deploy 0.30, 0.84, 1.71 and 1.87 s after apogee on the four third-party logs, never before. The v1.3.0 notes gave 0.3 to 0.75 s from a different replay. The two late ones wait on the accelerometer check, which drifts on that altimeter's data; a late parachute is the safe side, but this is worth checking on Nano flights.
 
 # AstroNav Nano Firmware v1.3.0
 

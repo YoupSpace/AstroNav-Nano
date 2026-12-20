@@ -93,7 +93,7 @@ HEALTH_LINE_PATTERN = re.compile(
     r"\[HEALTH\]\s+healthy=(?P<healthy>YES|NO)\s+state=(?P<state>\S+)\s+"
     r"power=(?P<power>\S+)\s+vin_mv=(?P<vin_mv>-?\d+)\s+"
     r"warning=(?P<warning>YES|NO)\s+critical=(?P<critical>YES|NO)\s+bits=(?P<bits>\d+)"
-    # Since v1.3.0; older firmware ends at bits=.
+    # Since v1.3.1; older firmware ends at bits=.
     r"(?:\s+hardware=(?P<hardware>\S+))?",
     re.IGNORECASE,
 )

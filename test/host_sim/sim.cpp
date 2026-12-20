@@ -48,7 +48,7 @@ bool readAstroNavOtpData(AstroNav_OTP_Data &) { return false; }
 bool astroNavOtpHasValidHeader() { return false; }
 bool astroNavOtpGetSerialNumber(uint32_t &s) { s = 1; return true; }
 void formatAstroNavDisplaySerial(uint32_t s, char *b, size_t n) { snprintf(b, n, "%lu", (unsigned long)s); }
-void formatAstroNavOtpInitialFirmwareVersion(const AstroNav_OTP_Data &, char *b, size_t n) { snprintf(b, n, "1.3.0"); }
+void formatAstroNavOtpInitialFirmwareVersion(const AstroNav_OTP_Data &, char *b, size_t n) { snprintf(b, n, "1.3.1"); }
 bool astroNavOtpWasProgrammedThisBoot() { return false; }
 void printAstroNavOtpSummary() {}
 const AstroNavOtpStatus &getAstroNavOtpStatus() { return otpStatus; }
