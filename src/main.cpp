@@ -392,7 +392,7 @@ uint32_t tempTestStartMs = 0;
 uint32_t tempTestLastPrintMs = 0;
 float tempTestMcuSum = 0.0f;
 uint32_t tempTestMcuCount = 0;
-// BUZZERTEST (Nano v1.2): three 4 kHz beeps, then a tone rising from 1 to 5 kHz.
+// BUZZERTEST (Nano v1.2/v1.3): three 4 kHz beeps, then a tone rising from 1 to 5 kHz.
 static constexpr uint32_t BUZZER_TEST_BEEP_PERIOD_MS = 400;
 static constexpr uint32_t BUZZER_TEST_BEEP_ON_MS = 200;
 static constexpr uint32_t BUZZER_TEST_BEEPS_MS = 3 * BUZZER_TEST_BEEP_PERIOD_MS;
@@ -2249,7 +2249,7 @@ void updateTempTest(bool baroOk, uint32_t now) {
   }
 }
 
-// Plays a tone on the v1.2 buzzer pad; 0 Hz stops it and holds the pad low. tone() uses PIO,
+// Plays a tone on the v1.2/v1.3 buzzer pad; 0 Hz stops it and holds the pad low. tone() uses PIO,
 // because GPIO 19 shares its PWM slice with the servo outputs GPIO 2 and 3.
 void setBuzzerTone(uint32_t hz) {
   if (!getBoardHardware().hasBuzzerPad || hz == buzzerTestHz) {
@@ -2392,7 +2392,7 @@ void handleSerialCommand(const char *command) {
 
   if (strcmp(upperCommand, "BUZZERTEST") == 0) {
     if (!getBoardHardware().hasBuzzerPad) {
-      Serial.println("[BUZZERTEST] Blocked: only a Nano v1.2 has the GPIO 19 buzzer pad.");
+      Serial.println("[BUZZERTEST] Blocked: only a Nano v1.2/v1.3 has the GPIO 19 buzzer pad.");
       return;
     }
     if (flightState != FlightState::Idle || missionStarted) {
@@ -2810,7 +2810,7 @@ void setStatusLED(uint8_t r, uint8_t g, uint8_t b) {
     ledFadeToPct = targetPct;
     ledFadeStartMs = millis();
   }
-  // The revision's scale makes the same percentage look equally bright on v1.1 and v1.2.
+  // The revision's scale makes the same percentage look equally bright on v1.1 and v1.2/v1.3.
   float pct = ledBrightnessNowPct() * getBoardHardware().ledBrightnessScale;
   uint16_t level = static_cast<uint16_t>(clampFloat(pct * 2.55f + 0.5f, 1.0f, 255.0f));
   uint32_t color = led.Color(static_cast<uint8_t>((r * level) / 255u),
@@ -3811,13 +3811,19 @@ void setup() {
   // chip's ID briefly stops execute-in-place.
   readFlashIdentityAtStartup();
   detectBoardHardwareAtStartup();
+  {
+    // Reading (never writing) the OTP identity here lets a v1.2 prototype report v1.2 from
+    // the first boot line on; the same flash chip otherwise means v1.3.
+    AstroNav_OTP_Data otpIdentity = {};
+    readAstroNavOtpData(otpIdentity);
+  }
   if (getBoardHardware().hasBuzzerPad) {
     pinMode(PIN_BUZZER, OUTPUT);
     digitalWrite(PIN_BUZZER, LOW);
   }
 
   Serial.begin(115200);
-  // Only drive the LEDs this revision has: v1.1 has one, v1.2 two.
+  // Only drive the LEDs this revision has: v1.1 has one, v1.2/v1.3 two.
   led.updateLength(getBoardHardware().statusLedCount);
   led.begin();
   // Mount the filesystem before the LED first turns on and read only the LED settings: the

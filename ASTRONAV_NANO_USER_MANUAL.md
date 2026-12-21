@@ -274,7 +274,7 @@ Compare the recorded state transitions with independent mission data and note an
 | `GYROTEST` | Advanced | Checks that the gyro reports the right rotation. | Read-only: does not touch the pyro or the flight logic. |
 | `BAROTEST` | Advanced | Checks that the barometer sees the outside air. | Read-only: does not touch the pyro or the flight logic. |
 | `TEMPTEST` | Advanced | Shows how warm the board gets. | Read-only: does not touch the pyro or the flight logic. |
-| `BUZZERTEST` | Advanced | Tests an optional piezo buzzer on the GPIO 19 pad (Nano v1.2 only). | Does not touch the pyro or the flight logic. Use a passive piezo, not a magnetic buzzer. |
+| `BUZZERTEST` | Advanced | Tests an optional piezo buzzer on the GPIO 19 pad (Nano v1.2/v1.3 only). | Does not touch the pyro or the flight logic. Use a passive piezo, not a magnetic buzzer. |
 
 `PYROTEST` is a ground-only test: it is accepted only in `Idle` (flight mode, calibrated, before any launch), never in USB storage mode and never during or after a flight. It does not use up the flight pyro, so after replacing the igniter the board can still deploy on the next flight without a reboot. It is deliberately not part of the normal beginner workflow.
 
@@ -301,7 +301,7 @@ A hard movement can be taken as a launch, which cancels the test. Lift the board
 
 `TEMPTEST` (firmware newer than v1.2.9) shows how warm the board gets. It works only in `Idle` in flight mode. For 35 minutes it prints one line every 5 seconds with `mcu_c` (processor temperature), `board_c` (temperature at the barometer) and `vin_v` (input voltage). Send `TEMPTEST` again to stop it. The processor sensor can be off by several degrees, so look at the rise from a cold start rather than the exact value.
 
-The GPIO 19 solder pad of a Nano v1.2 is a free GPIO pin. A buzzer on it is optional: you can also use the pin for something else in your own firmware. `BUZZERTEST` (firmware newer than v1.2.9) tests a buzzer on that pad; do not send it when something else is connected. It works only in `Idle` in flight mode and plays three beeps and a rising tone (about 3 seconds). Connect a passive piezo between the pad and ground, preferably with a resistor of 100 to 1000 Ω in series. A magnetic buzzer draws too much current for the pin. The firmware keeps the pad low at all other times and does not use it on a v1.1.
+The GPIO 19 solder pad of a Nano v1.2/v1.3 is a free GPIO pin. A buzzer on it is optional: you can also use the pin for something else in your own firmware. `BUZZERTEST` (firmware newer than v1.2.9) tests a buzzer on that pad; do not send it when something else is connected. It works only in `Idle` in flight mode and plays three beeps and a rising tone (about 3 seconds). Connect a passive piezo between the pad and ground, preferably with a resistor of 100 to 1000 Ω in series. A magnetic buzzer draws too much current for the pin. The firmware keeps the pad low at all other times and does not use it on a v1.1.
 
 ### Barometer check on the pad
 

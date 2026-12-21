@@ -202,8 +202,8 @@ bool isValidOtpPayload(const AstroNav_OTP_Data &data) {
 }
 
 // Whether the revision stored in OTP is the revision detected from the flash chip. Boards
-// provisioned before detection existed can say 1.1 while they are a 1.2: OTP cannot be
-// changed, so the firmware uses the detected revision for features such as the LEDs.
+// provisioned before detection existed can say 1.1 while they have the v1.2/v1.3 chip: OTP
+// cannot be changed, so the firmware uses the detected revision for features such as the LEDs.
 bool hardwareMatchesBoard(const AstroNav_OTP_Data &data) {
   const BoardHardware &hardware = getBoardHardware();
   return hardware.known && data.hardware_major == hardware.major && data.hardware_minor == hardware.minor;
@@ -253,6 +253,9 @@ bool readAstroNavOtpData(AstroNav_OTP_Data &data) {
   otpStatus.blank = isOtpBlank(data);
   otpStatus.has_magic_header = data.magic_header == kAstroNavMagicHeader;
   otpStatus.payload_valid = isValidOtpPayload(data);
+  if (otpStatus.payload_valid) {
+    adoptOtpBoardRevision(data.hardware_major, data.hardware_minor);   // v1.2 prototypes stay v1.2
+  }
   otpStatus.hardware_matches_build = otpStatus.payload_valid && hardwareMatchesBoard(data);
   otpStatus.signature_matches_build = otpStatus.has_magic_header && signatureMatchesBuild(data);
   otpStatus.last_error = BOOTROM_OK;

@@ -46,7 +46,8 @@ PRODUCT_ID = "NANO"
 # Board revisions the firmware can recognise from the flash chip (kKnownBoards in
 # src/board_hardware.cpp). The build carries a warranty signature for each one, and the
 # firmware writes the revision it detected into OTP, so no revision is ever guessed.
-SUPPORTED_HARDWARE_VERSIONS = ((1, 1), (1, 2))
+# 1.2 stays for v1.2 prototypes already provisioned: they keep a valid signature.
+SUPPORTED_HARDWARE_VERSIONS = ((1, 1), (1, 2), (1, 3))
 
 ANSI_RESET = "\033[0m"
 ANSI_RED = "\033[31m"
