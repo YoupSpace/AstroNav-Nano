@@ -44,7 +44,7 @@ The program assumes:
 
 - MCU platform: Raspberry Pi Pico 2 / RP2350 running the Arduino framework under PlatformIO.
 - SPI bus is used for the IMU and BMP581.
-- One WS2812 status LED (v1.1) or two chained ones (v1.2); see Board revisions.
+- One WS2812 status LED (v1.1) or two chained ones (v1.2/v1.3); see Board revisions.
 - GPIO27 is connected to an input-voltage sense divider.
 - GPIO1 is a pyro output that must be held low.
 - GPIO2 and GPIO3 are servo outputs that must be held low.
@@ -59,9 +59,14 @@ filesystem start ([src/flash_identity.cpp](src/flash_identity.cpp),
 | Revision | Flash chip | SFDP revision | Basic table | Status LEDs | LED brightness scale |
 | --- | --- | --- | --- | --- | --- |
 | Nano v1.1 | W25Q32JVUUIQ | 1.05 | 16 DWORDs | 1 × WS2812C-2020 | 1.0 (reference) |
-| Nano v1.2 | W25Q32RVXHJQ | 1.10 | 23 DWORDs | 2 × SK6805-EC15 | 0.87 |
+| Nano v1.3 (and v1.2) | W25Q32RVXHJQ | 1.10 | 23 DWORDs | 2 × SK6805-EC15 | 0.87 |
 
-- The brightness scale makes `LED_BRIGHTNESS_PCT` look the same on every revision with all LEDs on. From the datasheets at 5 mA: one SK6805-EC15 gives about 58% of the light of one WS2812C-2020, so two give about 1.15 times as much. With one LED on, a v1.2 is about half as bright: that is not compensated, as it would cost the power the setting saves.
+- The brightness scale makes `LED_BRIGHTNESS_PCT` look the same on every revision with all LEDs on. From the datasheets at 5 mA: one SK6805-EC15 gives about 58% of the light of one WS2812C-2020, so two give about 1.15 times as much. With one LED on, a v1.2/v1.3 is about half as bright: that is not compensated, as it would cost the power the setting saves.
+- Nano v1.2 and v1.3 have the same flash chip and the same functions: v1.3 only adds hardware
+  protection (reverse pyro protection, no USB 5 V into the LiPo). The chip cannot tell them apart,
+  so the firmware reports a W25Q32RV board as v1.3, unless its OTP identity already holds 1.2 (a
+  v1.2 prototype, never sold): that board keeps reporting v1.2 (`adoptOtpBoardRevision`). A v1.2
+  prototype with blank OTP gets 1.3 when it is provisioned.
 - The detected revision sets the number of status LEDs. An unknown chip drives two LEDs, which is
   harmless on a board with one.
 - A new board gets the detected revision in OTP. `generate_version.py` signs every revision in
@@ -85,14 +90,14 @@ filesystem start ([src/flash_identity.cpp](src/flash_identity.cpp),
 - GPIO7: MOSI
 - GPIO9: IMU chip select
 - GPIO12: BMP581 chip select
-- GPIO0: WS2812 status LED(s): one on v1.1, two chained on v1.2
+- GPIO0: WS2812 status LED(s): one on v1.1, two chained on v1.2/v1.3
 
 ### Additional control pins
 
 - GPIO1: pyro channel, output low at boot
 - GPIO2: servo output, output low at boot
 - GPIO3: servo output, output low at boot
-- GPIO19: free expansion pad (optional buzzer), v1.2 only, output low at boot once the board is recognised as v1.2
+- GPIO19: free expansion pad (optional buzzer), v1.2/v1.3 only, output low at boot once the board is recognised as one
 - GPIO27: input-voltage sense
 
 ## Input Voltage Sensing
@@ -263,7 +268,7 @@ At boot, the firmware intentionally forces the following outputs low:
 - GPIO1 low
 - GPIO2 low
 - GPIO3 low
-- GPIO19 low (v1.2 only, right after the board revision is detected; left untouched on other boards)
+- GPIO19 low (v1.2/v1.3 only, right after the board revision is detected; left untouched on other boards)
 
 In the flight firmware this is the very first thing `setup()` does, before the serial wait, OTP access and sensor setup, so those outputs do not float or accidentally activate. Before the firmware runs, the RP2350 pads default to inputs with pull-downs; the pyro MOSFET gate should still have its own external pull-down resistor.
 
@@ -479,7 +484,7 @@ Global brightness is 40/255.
 | `GYROTEST` | `Idle`, before launch | For 10 s integrates the bias-corrected gyro (`updateGyroTest`) and prints the total angle per axis. A 90° turn must read about ±90. Read-only; cancelled when the board leaves `Idle`. |
 | `BAROTEST` | `Idle`, before launch | For 60 s prints pressure, temperature, height relative to the first reading and pressure / absolute temperature 5 times per second (`updateBaroTest`), then a summary and a verdict: outside air, sealed volume (pressure only follows temperature) or no change seen. Read-only; cancelled when the board leaves `Idle`. |
 | `TEMPTEST` (again to stop) | `Idle`, before launch | For 35 min prints the processor temperature (one reading per 20 Hz sample, averaged over 5 s), the barometer temperature and the input voltage every 5 s (`updateTempTest`). Read-only; cancelled when the board leaves `Idle`. |
-| `BUZZERTEST` | `Idle`, before launch, v1.2 only | Three 4 kHz beeps and a 1 to 5 kHz sweep on GPIO 19 (`updateBuzzerTest`), then the pad is low again. Uses `tone()` (PIO), because GPIO 19 shares its PWM slice with GPIO 2 and 3. Cancelled when the board leaves `Idle`. |
+| `BUZZERTEST` | `Idle`, before launch, v1.2/v1.3 only | Three 4 kHz beeps and a 1 to 5 kHz sweep on GPIO 19 (`updateBuzzerTest`), then the pad is low again. Uses `tone()` (PIO), because GPIO 19 shares its PWM slice with GPIO 2 and 3. Cancelled when the board leaves `Idle`. |
 
 ## Serial Output
 
