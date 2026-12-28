@@ -25,6 +25,10 @@ test/host_sim/run.sh throw -v
 | `hop` | tiny real hop, about 2 m | `Idle`, no pyro, no log |
 | `flight` | simulated flight to about 177 m | pyro 0 to 1 s after apogee, `Landed`, log |
 | `vent` | the same flight with a blocked barometer vent | no pyro, `Landed`, log kept |
+| `relaunch` | a flight, then a second launch without a power cycle | stays in `Landed`, one log |
+| `pop` | real Nano log of closing the rocket: a 6 m pressure pop | `Idle`, no pyro, no log |
+| `pop_thump` | the same, set down with a 4 g kick | `Idle`, no pyro, no log |
+| `pop_flight` | the same, then a real launch | pyro 0 to 1 s after apogee, `Landed`, log |
 | `log:<file>` | every `logs/*.csv` replayed | pyro 0 to 2.5 s after apogee, `Landed`, log |
 
 "Never before apogee" is a hard rule for every flight. Each line also shows the state path,

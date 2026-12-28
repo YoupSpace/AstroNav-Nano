@@ -175,6 +175,33 @@ std::function<Truth(double)> replayCsv(const std::string &path, double at) {
   };
 }
 
+// A real log of putting the rocket together (a pressure pop of 6 m), optionally with a kick while
+// it is set down and followed by a real launch at `flyAt`.
+std::function<Truth(double)> pressurePop(double at, double flyAt, bool thump) {
+  const char *dir = getenv("SIM_DATA");
+  std::string path = std::string(dir ? dir : "test/host_sim/data") + "/pressure_pop.txt";
+  auto rows = std::make_shared<std::vector<LogRow>>();
+  FILE *f = fopen(path.c_str(), "r"); char line[256];
+  if (!f) { fprintf(stderr, "cannot open %s\n", path.c_str()); exit(2); }
+  while (fgets(line, sizeof line, f)) {
+    LogRow q;
+    if (line[0] != '#' && sscanf(line, "%lf %f %f %f %f %f %f %f", &q.t, &q.alt, &q.ax, &q.ay, &q.az, &q.gx, &q.gy, &q.gz) == 8) rows->push_back(q);
+  }
+  fclose(f);
+  if (rows->empty()) { fprintf(stderr, "no rows in %s\n", path.c_str()); exit(2); }
+  auto fly = realFlight(flyAt, false);
+  return [=](double t) -> Truth {
+    double lt = t - at;
+    if (t >= flyAt) return fly(t);
+    if (lt < 0 || lt >= rows->back().t) return still(0);
+    size_t i = 0;
+    while (i + 1 < rows->size() && (*rows)[i + 1].t <= lt) i++;
+    const LogRow &r = (*rows)[i];
+    float kick = (thump && lt > 9.0 && lt < 9.1) ? 4.0f : 0.0f;
+    return {r.ax + kick, r.ay, r.az, r.gx, r.gy, r.gz, r.alt};
+  };
+}
+
 enum class Expect { Handling, Flight, NoBaroFlight };
 struct Case { std::string name; Expect expect; double maxLateS; };
 
@@ -190,6 +217,15 @@ int main(int argc, char **argv) {
   else if (which == "hop") scenario = realFlight(20, false, 2.2f, 0.4f);
   else if (which == "flight") { scenario = realFlight(20, false); c = {which, Expect::Flight, 1.0}; }
   else if (which == "vent") { scenario = realFlight(20, true); c = {which, Expect::NoBaroFlight, 0}; }
+  else if (which == "relaunch") {
+    // After a real landing the board stays in Landed until a power cycle, whatever happens next.
+    auto first = realFlight(20, false); auto second = realFlight(100, false);
+    scenario = [=](double t) { return t < 100 ? first(t) : second(t); };
+    endS = 160; c = {which, Expect::Flight, 1.0};
+  }
+  else if (which == "pop") scenario = pressurePop(25, 1e9, false);
+  else if (which == "pop_thump") scenario = pressurePop(25, 1e9, true);
+  else if (which == "pop_flight") { scenario = pressurePop(25, 60, false); c = {which, Expect::Flight, 1.0}; }
   else if (which.rfind("log:", 0) == 0) { scenario = replayCsv(which.substr(4), 25); endS = 100; c = {which, Expect::Flight, 2.5}; }
   else { fprintf(stderr, "unknown scenario %s\n", which.c_str()); return 2; }
   Serial.echo = verbose;
@@ -222,6 +258,7 @@ int main(int argc, char **argv) {
       else if (rel < 0) why += "pyro BEFORE apogee; ";
       else if (rel > c.maxLateS) why += "pyro too late; ";
       if (flightState != FlightState::Landed) why += std::string("ended in ") + stName(flightState) + "; ";
+      if (path.find("Landed>") != std::string::npos) why += "left Landed without a power cycle; ";
       if (logs != 1) why += "log not saved; ";
       break;
     case Expect::NoBaroFlight:
