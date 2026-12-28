@@ -97,6 +97,12 @@ static constexpr float APOGEE_FALLBACK_MIN_CLIMB_MPS = 10.0f;
 // A "launch" that comes to rest without climbing this high was a bump while handling the
 // rocket: return to Idle so the real launch is still detected and the pyro stays available.
 static constexpr float FALSE_LAUNCH_MAX_CLIMB_M = 3.0f;
+// Closing or sliding a rocket together pushes and pulls air past the barometer: a short pressure
+// pop that reads as a climb of 6 m or more while nothing moved. More than the 3 m above therefore
+// only counts as a climb when it lasted this long AND the accelerometer saw a real kick. Any real
+// flight over the 5 m minimum pyro height does both; its motor pushes well over 3 g.
+static constexpr uint16_t FALSE_LAUNCH_POP_MAX_SAMPLES = 10;  // 0.5 s at 20 Hz
+static constexpr float FALSE_LAUNCH_POP_MAX_ACCEL_G = 3.0f;
 // If the pyro was blocked only by a momentary barometer glitch, it may still fire
 // shortly after apogee; later than this the parachute timing would be wrong.
 static constexpr uint32_t PYRO_RETRY_WINDOW_MS = 1000;
@@ -554,6 +560,7 @@ uint32_t logCounter = 0;
 float peakFlightSpeedMps = 0.0f;
 float peakClimbRateMps = 0.0f;   // fastest climb, from accepted barometer samples only
 float peakAccelMagG = 0.0f;
+uint16_t samplesAboveFalseLaunchClimb = 0;  // 20 Hz samples more than 3 m above the launch point
 bool apogeeDetected = false;
 float detectedApogeeAltitudeM = 0.0f;
 float detectedApogeeDropM = 0.0f;   // drop from the peak when apogee was declared
@@ -1753,6 +1760,7 @@ void startMissionLog() {
   peakFlightSpeedMps = 0.0f;
   peakClimbRateMps = 0.0f;
   peakAccelMagG = 0.0f;
+  samplesAboveFalseLaunchClimb = 0;
   apogeeDetected = false;
   detectedApogeeAltitudeM = 0.0f;
   detectedApogeeDropM = 0.0f;
@@ -1786,7 +1794,7 @@ bool abortFalseLaunch() {
     FatFS.remove(missionLogPath);
   }
   falseLaunchCount++;
-  Serial.printf("[FLIGHT] False launch: climbed only %.2f m, back to idle (count=%lu).\n",
+  Serial.printf("[FLIGHT] False launch: no real climb (barometer %.2f m), back to idle (count=%lu).\n",
                 peakAltitude - launchAltitudeM, static_cast<unsigned long>(falseLaunchCount));
   missionStarted = false;
   missionLogCount = 0;
@@ -1806,6 +1814,7 @@ bool abortFalseLaunch() {
   peakFlightSpeedMps = 0.0f;
   peakClimbRateMps = 0.0f;
   peakAccelMagG = 0.0f;
+  samplesAboveFalseLaunchClimb = 0;
   landingTrigger = "none";
   pyroBlockedReason = "none";
   apogeeDetected = false;
@@ -3756,18 +3765,25 @@ void updateFlightStateFromSamples() {
 
     // Came to rest without a real climb: handling (a bump, a throw onto a bed, carrying the
     // rocket and putting it down), not a flight, with or without an apogee on the way. Needs
-    // the barometer AND the accelerometer to agree that nothing climbed: the accelerometer below
+    // the barometer (under 3 m, or only a pressure pop) AND the accelerometer to agree that nothing climbed: the accelerometer below
     // the pyro's own minimum climb speed, so a log is only discarded when the pyro could never
     // have fired anyway, and a real flight with a blocked barometer vent keeps its log. Without
     // a usable accelerometer the old barometer-only rule applies (only before any apogee).
-    // Never after the pyro fired. The 3 m stays below the 5 m minimum pyro height, so undoing
+    // Never after the pyro fired. The pyro needs that same accelerometer climb, so undoing
     // the "flight" can never cancel a deployment.
     bool imuCanJudgeClimb = inertialTrusted && boardHealth.imuStreamOk;
     bool imuSawNoClimb = imuCanJudgeClimb
       ? fmaxf(inertialPeakAttitudeMps, inertialPeakPadAxisMps) < PYRO_INERTIAL_MIN_PEAK_MPS
       : (!apogeeDetected && (flightState == FlightState::Boost || flightState == FlightState::Coast));
-    bool noRealClimb = baroReliable && !pyroLatched && imuSawNoClimb &&
-                       (peakAltitude - launchAltitudeM) < FALSE_LAUNCH_MAX_CLIMB_M;
+    if (baroReliable && currentAltitude - launchAltitudeM >= FALSE_LAUNCH_MAX_CLIMB_M &&
+        samplesAboveFalseLaunchClimb < UINT16_MAX) {
+      samplesAboveFalseLaunchClimb++;
+    }
+    bool baroSawNoClimb = (peakAltitude - launchAltitudeM) < FALSE_LAUNCH_MAX_CLIMB_M;
+    // Only a working accelerometer can tell a pressure pop from a climb.
+    bool pressurePop = imuCanJudgeClimb && (samplesAboveFalseLaunchClimb <= FALSE_LAUNCH_POP_MAX_SAMPLES ||
+                                            peakAccelMagG < FALSE_LAUNCH_POP_MAX_ACCEL_G);
+    bool noRealClimb = baroReliable && !pyroLatched && imuSawNoClimb && (baroSawNoClimb || pressurePop);
 
     if (landingConfirmCount >= requiredLandingSamples) {
       if (noRealClimb && abortFalseLaunch()) {
