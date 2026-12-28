@@ -84,8 +84,8 @@ In this repository:
 
 `Idle` → `Boost` → `Coast` → `Descent` (apogee) → `Landed`
 
-- **A bump is not a flight.** If a "launch" comes to rest without a real climb (the barometer
-  under 3 m and the accelerometer under 8 m/s), the board returns to `Idle` and stays ready for
+- **A bump is not a flight.** If a "launch" comes to rest without a real climb (the accelerometer
+  under 8 m/s, and the barometer under 3 m or only a pressure pop from closing the rocket), the board returns to `Idle` and stays ready for
   the real launch, also when the handling looked like an apogee on the way (a throw, carrying
   the rocket around and setting it down). The LED then goes orange → purple (→ cyan) → green
   within a few seconds, and nothing is written to `/logs`.
@@ -130,8 +130,8 @@ Typical sequences:
 - **Power-up on USB:** white → blue. After ejecting the drive: yellow → green.
 - **Flight:** green → orange → purple → cyan → magenta.
 - **Bump on the pad (false launch):** green → orange → purple (→ cyan) → green.
-- **Magenta on the pad without a flight:** the board was carried 3 m or more after a bump.
-  Power-cycle it and let it calibrate again.
+- **Not green on the pad: do not launch.** The board would miss the launch and not fire the pyro.
+  On magenta, disconnect the igniter, power-cycle the board and let it calibrate again.
 
 ## Build and upload
 

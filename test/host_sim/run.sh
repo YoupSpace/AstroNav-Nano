@@ -23,12 +23,13 @@ for f in readImuFrameAttempt_real configureImu_real verifyImuStream_real configu
 done
 g++ -std=gnu++17 -O1 -w -I"$HERE/fake" -I"$BUILD/src" -o "$BUILD/sim" "$BUILD"/src/*.cpp "$HERE/sim.cpp"
 
+export SIM_DATA="$HERE/data"
 if [ $# -gt 0 ]; then
   "$BUILD/sim" "$@"
   exit $?
 fi
 
-scenarios=(throw carry carry_flat carry_tilt hop flight vent)
+scenarios=(throw carry carry_flat carry_tilt hop flight vent relaunch pop pop_thump pop_flight)
 shopt -s nullglob
 for csv in "$HERE"/logs/*.csv; do scenarios+=("log:$csv"); done
 fail=0
