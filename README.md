@@ -51,7 +51,7 @@ This repository holds the **firmware**. The hardware design files (schematic, PC
 | Hardware design files | [OSHWLab](https://oshwlab.com/youphoutkamp/project_cafdwlpm) | CERN-OHL-S-2.0 |
 | 3D printable files | [OSHWLab](https://oshwlab.com/youphoutkamp/project_cafdwlpm) | CERN-OHL-S-2.0 |
 | User documentation | [wiki.youpspace.com](https://wiki.youpspace.com/) | CC BY-NC 4.0 |
-| AstroNav Mission Control (desktop app for Windows and Linux) | [Releases](https://github.com/YoupSpace/astronav-mc-releases) | Closed source, free to use |
+| AstroNav Mission Control (desktop app for Windows and Linux) | [GitHub](https://github.com/YoupSpace/astronav-mc) | [GPL-3.0](https://github.com/YoupSpace/astronav-mc/blob/main/LICENSE) |
 
 **AstroNav Mission Control** takes you through the whole loop: plan a flight (estimated apogee
 and top speed from your rocket's weight and motor), configure the board safely, update the
@@ -180,8 +180,8 @@ The firmware is licensed under the [GNU General Public License v3.0](LICENSE). T
 design files and the 3D printable files are under the
 [CERN Open Hardware Licence v2, strongly reciprocal (CERN-OHL-S-2.0)](https://ohwr.org/cern_ohl_s_v2.txt),
 both on [OSHWLab](https://oshwlab.com/youphoutkamp/project_cafdwlpm). The user documentation stays under
-[CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). AstroNav Mission Control is closed
-source and free to use. See [LICENSING.md](LICENSING.md) for the full overview.
+[CC BY-NC 4.0](https://creativecommons.org/licenses/by-nc/4.0/). [AstroNav Mission Control](https://github.com/YoupSpace/astronav-mc)
+is open source too, under GPL-3.0. See [LICENSING.md](LICENSING.md) for the full overview.
 
 ## Disclaimer
 
