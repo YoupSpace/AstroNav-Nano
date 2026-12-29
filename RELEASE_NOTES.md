@@ -1,3 +1,21 @@
+# AstroNav Nano Firmware v1.3.2
+
+Closing the rocket can no longer make the board miss the real launch. Update before your next flight. Updating does not erase your logs or settings.
+
+## Flight safety
+
+- **A pressure pop is not a flight.** Sliding the rocket together pushes air past the barometer, which can read as a climb of 6 m or more. Together with a bump this looked like a launch, and because the barometer saw more than 3 m the board ended in `Landed`. There it ignores the real launch: no pyro and no log. This happened on a real Nano. A "climb" that lasts at most 0.5 s, or that never came with more than 3 g, now counts as handling when the accelerometer saw no real climb either (under 8 m/s), and the board returns to `Idle`.
+- **`Landed` is still final.** After a real flight the board stays in `Landed` until you power-cycle it.
+- **Only launch on green.** While the LED is orange, purple or cyan after a bump, the board still misses a launch. Keep the rocket still until it breathes green. On magenta, disconnect the igniter, power-cycle the board and let it calibrate again.
+
+## Hardware
+
+- **New boards report as Nano v1.3.** Boards with the W25Q32RV flash chip now show `hardware=1.3` and store 1.3 when they are set up for the first time. v1.3 works the same as v1.2 and only adds hardware protection. A v1.2 prototype that was already set up keeps reporting 1.2.
+
+## Testing
+
+- **The real log is now a safety test.** The simulator replays it on its own, with a hard set-down, and followed by a launch. v1.3.1 fails all three; v1.3.2 returns to `Idle` and deploys 0.43 s after apogee in the simulated launch. Another new test checks that the board never leaves `Landed` after a flight. All other simulated flights and the four replayed flight logs still pass.
+
 # AstroNav Nano Firmware v1.3.1
 
 Handling the rocket can no longer leave the board in `Landed`, and the status LED shows white from the moment you power on. Updating does not erase your logs or settings. Real flights, apogee and the pyro work exactly as in v1.3.0.
