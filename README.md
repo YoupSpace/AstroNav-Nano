@@ -25,7 +25,7 @@ This repository holds the **firmware**. The hardware design files (schematic, PC
 
 ## Specs
 
-![Front and back of the AstroNav Nano with its main components labelled](docs/images/nano-front-back.jpg)
+![Front and back of the AstroNav Nano v1.3 with its main components labelled](docs/images/nano-front-back.jpg)
 
 | | |
 |---|---|
